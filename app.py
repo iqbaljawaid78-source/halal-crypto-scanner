@@ -39,21 +39,26 @@ with st.sidebar:
     
     st.divider()
     ntfy_topic = st.text_input("آپ کا ntfy ٹاپک نام (اختیاری):", placeholder="my_secret_crypto_alerts")
+    auto_scan = st.checkbox("🔄 خودکار اسکین (ہر 15 منٹ بعد)", value=False)
     losses_today = st.number_input("آج کتنے اسٹاپ لاس ہٹ ہوئے؟", min_value=0, max_value=5, value=0)
 
 # --- تکنیکی انڈیکیٹرز کے فارمولے ---
 def get_klines(symbol, interval, limit=100):
-    url = f"https://binance.com{symbol}USDT&interval={interval}&limit={limit}"
-    try:
-        res = requests.get(url, timeout=5).json()
-        if not isinstance(res, list):
-            return None
-        df = pd.DataFrame(res, columns=['time','open','high','low','close','vol','ct','qv','tr','tb','tq','ig'])
-        for col in ['open', 'high', 'low', 'close', 'vol']:
-            df[col] = df[col].astype(float)
-        return df
-    except:
-        return None
+    endpoints = [
+        f"https://binance.vision{symbol}USDT&interval={interval}&limit={limit}",
+        f"https://binance.com{symbol}USDT&interval={interval}&limit={limit}"
+    ]
+    for url in endpoints:
+        try:
+            res = requests.get(url, timeout=6).json()
+            if isinstance(res, list) and len(res) > 0:
+                df = pd.DataFrame(res, columns=['time','open','high','low','close','vol','ct','qv','tr','tb','tq','ig'])
+                for col in ['open', 'high', 'low', 'close', 'vol']:
+                    df[col] = df[col].astype(float)
+                return df
+        except:
+            continue
+    return None
 
 def calc_indicators(df):
     close = df['close']
@@ -78,7 +83,7 @@ def check_btc_guard():
     df_15 = get_klines("BTC", "15m", 60)
     df_1h = get_klines("BTC", "1h", 60)
     if df_15 is None or df_1h is None:
-        return True, "Unknown"
+        return True, "⚠️ ڈیٹا دستیاب نہیں"
     c15, e20_15, _, _, _ = calc_indicators(df_15)
     c1h, e20_1h, _, _, _ = calc_indicators(df_1h)
     if c15 >= e20_15 and c1h >= e20_1h:
@@ -102,7 +107,9 @@ if losses_today >= 2:
 btc_safe, btc_status = check_btc_guard()
 st.info(f"**بٹ کوائن مارکیٹ گارڈ:** {btc_status}")
 
-if st.button("🔍 ابھی تمام حلال کوائنز اسکین کریں", type="primary"):
+run_scan = st.button("🔍 ابھی تمام حلال کوائنز اسکین کریں", type="primary")
+
+if run_scan or auto_scan:
     coin_list = [c.strip().upper() for c in coins_input.split(",") if c.strip()]
     ranges = {
         "15m": (55, 65),
@@ -142,18 +149,13 @@ if st.button("🔍 ابھی تمام حلال کوائنز اسکین کریں",
         if not valid_coin:
             continue
 
-        # اضافی فلٹرز (والیم اور ریزسٹنس)
         avg_vol = df_15['vol'].iloc[-11:-1].mean()
         curr_vol = df_15['vol'].iloc[-1]
         vol_ok = curr_vol >= (avg_vol * 1.1)
         
-        recent_high = df_15['high'].iloc[-24:].max()
-        room_pct = ((recent_high - p15) / p15) * 100
-        
-        # انٹری، اسٹاپ لاس اور ٹیک پرافٹ حساب
         entry = p15
         swing_low = df_15['low'].iloc[-6:].min()
-        sl = max(swing_low * 0.998, entry * 0.986) # زیادہ سے زیادہ 1.4% اسٹاپ لاس
+        sl = max(swing_low * 0.998, entry * 0.986)
         sl_pct = ((entry - sl) / entry) * 100
         
         tp = entry * (1 + target_net_profit + total_fee)
@@ -183,4 +185,9 @@ if st.button("🔍 ابھی تمام حلال کوائنز اسکین کریں",
         res_df = pd.DataFrame(results).sort_values(by="اسکور", ascending=False)
         st.dataframe(res_df, use_container_width=True, hide_index=True)
     else:
-        st.warning("کوئی ڈیٹا نہیں مل سکا، انٹرنیٹ چیک کریں۔")
+        st.warning("کوئی ڈیٹا نہیں مل سکا، براہ کرم تھوڑی دیر بعد دوبارہ کوشش کریں۔")
+
+    if auto_scan:
+        st.caption("⏳ اگلا خودکار اسکین 15 منٹ بعد ہوگا...")
+        time.sleep(900)
+        st.rerun()
