@@ -100,21 +100,30 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital):
     wick_ok = (df_15['high'].iloc[-1] - max(p15, df_15['open'].iloc[-1])) <= (body * 1.5 + p15 * 0.001)
 
     if p4h > e20_4h and p1d >= e20_1d and adx1h >= 22:
-        m_state, t_pts = f"📈 Bullish (ADX:{adx1h:.0f})", 20
+        m_state, t_bonus = f"📈 Bullish ({adx1h:.0f})", 1.0
     elif p4h < e20_4h and p1d < e20_1d:
-        m_state, t_pts = f"📉 Bearish (ADX:{adx1h:.0f})", 0
+        m_state, t_bonus = f"📉 Bearish ({adx1h:.0f})", 0.2
     else:
-        m_state, t_pts = f"↔️ Sideways (ADX:{adx1h:.0f})", 10
+        m_state, t_bonus = f"↔️ Sideways ({adx1h:.0f})", 0.6
 
-    pct = round(min((score / 5) * 55 + t_pts + min(vol_ratio * 10, 15) + min((adx1h / 30) * 10, 10), 99.99), 2)
+    # ہر اسکور کے لیے طے شدہ فیصد رینج (تاکہ زیادہ اسکور والا ہمیشہ زیادہ فیصد کے ساتھ اوپر رہے)
+    tier_bounds = {5: (85.0, 99.8), 4: (70.0, 84.9), 3: (55.0, 69.9), 2: (35.0, 54.9), 1: (15.0, 34.9), 0: (2.0, 14.9)}
+    low_b, high_b = tier_bounds[score]
+    vol_factor = min(vol_ratio / 2.5, 1.0) * 0.45
+    adx_factor = min(adx1h / 35.0, 1.0) * 0.30
+    trend_factor = t_bonus * 0.25
+    quality = vol_factor + adx_factor + trend_factor
     if not wick_ok:
-        pct = round(pct * 0.85, 2)
+        quality *= 0.65
+    pct = round(low_b + (high_b - low_b) * min(quality, 1.0), 2)
 
     captions = {5: "🟢 مناسب", 4: "🟦 مستحکم", 3: "🟡 قابلِ غور", 2: "🟠 کمزور", 1: "🟤 محتاط", 0: "🔴 نامناسب"}
+    combined_status = f"{captions[score]} | {m_state}"
+
     sl = max(min(p15 - (atr15 * 1.5), df_15['low'].iloc[-6:].min() * 0.998), p15 * 0.985)
     sl_pct = ((p15 - sl) / p15) * 100
     tp1, tp2 = p15 * (1 + t1_net + total_fee), p15 * (1 + t2_net + total_fee)
     est_h = round((tp2 - p15) / atr1h, 1) if atr1h > 0 else 0
     note = "❌ بڑا ٹرینڈ منفی ہے" if ("Bearish" in m_state and score < 4) else ("⚠️ لمبی اوپری وِک" if not wick_ok else ("🛡️ +1% پر SL انٹری پر لائیں" if score >= 4 and btc_safe else f"والیم: {vol_ratio:.1f}x"))
 
-    return {"coin": coin, "score": score, "pct": pct, "q_vol": q_vol, "display": f"{coin} {score}/5 ({pct:.2f}%)", "cap": captions[score], "state": m_state, "entry": p15, "sl": sl, "sl_pct": sl_pct, "tp1": tp1, "tp1_pct": ((tp1-p15)/p15)*100, "tp2": tp2, "tp2_pct": ((tp2-p15)/p15)*100, "est_h": est_h, "qty": capital/p15, "tf": " | ".join(tf_details), "note": note}
+    return {"coin": coin, "score": score, "pct": pct, "q_vol": q_vol, "display": f"{coin} {score}/5 ({pct:.2f}%)", "cap": combined_status, "state": m_state, "entry": p15, "sl": sl, "sl_pct": sl_pct, "tp1": tp1, "tp1_pct": ((tp1-p15)/p15)*100, "tp2": tp2, "tp2_pct": ((tp2-p15)/p15)*100, "est_h": est_h, "qty": capital/p15, "tf": " | ".join(tf_details), "note": note}
