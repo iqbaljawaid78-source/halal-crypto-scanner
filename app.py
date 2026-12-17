@@ -112,8 +112,9 @@ with st.sidebar:
     st.divider()
     ntfy_topic = st.text_input("ntfy Alert Channel", placeholder="Enter topic name")
     auto_scan = st.checkbox("Auto-Scan (15m Cycle)", value=False)
-    losses_today = st.number_input("Daily Stop-Loss Counter", min_value=0, max_value=5, value=0)
-    def send_ntfy(topic, title, message):
+        losses_today = st.number_input("Daily Stop-Loss Counter", min_value=0, max_value=5, value=0)
+
+def send_ntfy(topic, title, message):
     if topic.strip():
         try:
             requests.post("https://" + "ntfy.sh/" + topic.strip(), data=message.encode('utf-8'), headers={"Title": title})
@@ -121,7 +122,6 @@ with st.sidebar:
             pass
 
 btc_safe, btc_status = check_btc_guard(exchange)
-
 ticker_text = (
     f"◈ EXCHANGE: {exchange.upper()}   |   "
     f"◈ BTC MARKET GUARD: {btc_status}   |   "
