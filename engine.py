@@ -1,0 +1,120 @@
+import requests
+import pandas as pd
+import numpy as np
+
+def get_klines(symbol, interval, exch="Binance", limit=65):
+    headers = {"User-Agent": "Mozilla/5.0"}
+    s = symbol.strip().upper()
+    if exch == "Binance":
+        u = "https://data-api." + "binance.vision" + "/api/v3/klines"
+        try:
+            r = requests.get(u, params={"symbol": f"{s}USDT", "interval": interval, "limit": limit}, headers=headers, timeout=5)
+            if r.status_code == 200 and isinstance(r.json(), list) and len(r.json()) > 35:
+                df = pd.DataFrame(r.json(), columns=['time','open','high','low','close','vol','ct','qv','tr','tb','tq','ig'])
+                for c in ['open', 'high', 'low', 'close', 'vol', 'qv']:
+                    df[c] = df[c].astype(float)
+                return df
+        except:
+            pass
+    elif exch == "KuCoin":
+        m = {"15m": "15min", "30m": "30min", "1h": "1hour", "4h": "4hour", "1d": "1day"}
+        u = "https://api." + "kucoin.com" + "/api/v1/market/candles"
+        try:
+            r = requests.get(u, params={"type": m.get(interval, "15min"), "symbol": f"{s}-USDT"}, headers=headers, timeout=5)
+            d = r.json().get("data", []) if r.status_code == 200 else []
+            if isinstance(d, list) and len(d) > 35:
+                df = pd.DataFrame(d[:limit][::-1], columns=['time','open','close','high','low','vol','qv'])
+                for c in ['open', 'high', 'low', 'close', 'vol', 'qv']:
+                    df[c] = df[c].astype(float)
+                return df
+        except:
+            pass
+    elif exch == "MEXC":
+        m = {"15m": "15m", "30m": "30m", "1h": "60m", "4h": "4h", "1d": "1d"}
+        u = "https://api." + "mexc.com" + "/api/v3/klines"
+        try:
+            r = requests.get(u, params={"symbol": f"{s}USDT", "interval": m.get(interval, "15m"), "limit": limit}, headers=headers, timeout=5)
+            if r.status_code == 200 and isinstance(r.json(), list) and len(r.json()) > 35:
+                df = pd.DataFrame(r.json(), columns=['time','open','high','low','close','vol','ct','qv'])
+                for c in ['open', 'high', 'low', 'close', 'vol', 'qv']:
+                    df[c] = df[c].astype(float)
+                return df
+        except:
+            pass
+    return None
+
+def calc_indicators(df):
+    close, high, low = df['close'], df['high'], df['low']
+    ema20 = close.ewm(span=20, adjust=False).mean().iloc[-1]
+    ema50 = close.ewm(span=50, adjust=False).mean().iloc[-1]
+    delta = close.diff()
+    gain = (delta.where(delta > 0, 0)).ewm(alpha=1/14, adjust=False).mean()
+    loss = (-delta.where(delta < 0, 0)).ewm(alpha=1/14, adjust=False).mean()
+    rsi = (100 - (100 / (1 + (gain / loss.replace(0, np.nan))))).fillna(50).iloc[-1]
+    tr = pd.concat([high - low, np.abs(high - close.shift()), np.abs(low - close.shift())], axis=1).max(axis=1)
+    atr = tr.rolling(14).mean().iloc[-1]
+    up, dn = high.diff(), -low.diff()
+    pdm = np.where((up > dn) & (up > 0), up, 0.0)
+    mdm = np.where((dn > up) & (dn > 0), dn, 0.0)
+    trs = tr.ewm(alpha=1/14, adjust=False).mean()
+    pdi = 100 * (pd.Series(pdm, index=df.index).ewm(alpha=1/14, adjust=False).mean() / trs)
+    mdi = 100 * (pd.Series(mdm, index=df.index).ewm(alpha=1/14, adjust=False).mean() / trs)
+    adx = (((np.abs(pdi - mdi) / (pdi + mdi).replace(0, np.nan)) * 100).ewm(alpha=1/14, adjust=False).mean()).fillna(15).iloc[-1]
+    return close.iloc[-1], ema20, ema50, rsi, atr, adx
+
+def check_btc_guard(exch):
+    df1, df4 = get_klines("BTC", "1h", exch, 60), get_klines("BTC", "4h", exch, 60)
+    if df1 is None or df4 is None:
+        return True, "⚠️ ڈیٹا دستیاب نہیں"
+    c1, e1, _, _, _, adx1 = calc_indicators(df1)
+    c4, e4, _, _, _, _ = calc_indicators(df4)
+    if c1 >= e1 and c4 >= e4:
+        return True, f"🟢 محفوظ (BTC Bullish | ADX: {adx1:.1f})"
+    return False, f"🔴 خطرہ (BTC دباؤ میں ہے | ADX: {adx1:.1f})"
+
+def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital):
+    ranges = {"15m": (55, 65), "30m": (53, 63), "1h": (50, 62), "4h": (48, 60), "1d": (45, 58)}
+    score, tf_details, tf_data = 0, [], {}
+    for tf, (low_r, high_r) in ranges.items():
+        df = get_klines(coin, tf, exch, 60)
+        if df is None or len(df) < 35:
+            return None
+        price, ema20, ema50, rsi, atr, adx = calc_indicators(df)
+        tf_data[tf] = (df, price, ema20, ema50, rsi, atr, adx)
+        if (low_r <= rsi <= high_r) and (price > ema20):
+            score += 1
+            tf_details.append(f"{tf}:✅({rsi:.0f})")
+        else:
+            tf_details.append(f"{tf}:❌({rsi:.0f})")
+
+    df_15, p15, e20_15, _, _, atr15, _ = tf_data["15m"]
+    _, _, _, _, _, atr1h, adx1h = tf_data["1h"]
+    _, p4h, e20_4h, _, _, _, _ = tf_data["4h"]
+    _, p1d, e20_1d, _, _, _, _ = tf_data["1d"]
+
+    avg_vol = df_15['vol'].iloc[-21:-1].mean()
+    curr_vol = df_15['vol'].iloc[-1]
+    vol_ratio = (curr_vol / avg_vol) if avg_vol > 0 else 1.0
+    q_vol = df_15['qv'].iloc[-96:].sum() if 'qv' in df_15 else (curr_vol * p15 * 96)
+    body = abs(p15 - df_15['open'].iloc[-1])
+    wick_ok = (df_15['high'].iloc[-1] - max(p15, df_15['open'].iloc[-1])) <= (body * 1.5 + p15 * 0.001)
+
+    if p4h > e20_4h and p1d >= e20_1d and adx1h >= 22:
+        m_state, t_pts = f"📈 Bullish (ADX:{adx1h:.0f})", 20
+    elif p4h < e20_4h and p1d < e20_1d:
+        m_state, t_pts = f"📉 Bearish (ADX:{adx1h:.0f})", 0
+    else:
+        m_state, t_pts = f"↔️ Sideways (ADX:{adx1h:.0f})", 10
+
+    pct = round(min((score / 5) * 55 + t_pts + min(vol_ratio * 10, 15) + min((adx1h / 30) * 10, 10), 99.99), 2)
+    if not wick_ok:
+        pct = round(pct * 0.85, 2)
+
+    captions = {5: "🟢 مناسب", 4: "🟦 مستحکم", 3: "🟡 قابلِ غور", 2: "🟠 کمزور", 1: "🟤 محتاط", 0: "🔴 نامناسب"}
+    sl = max(min(p15 - (atr15 * 1.5), df_15['low'].iloc[-6:].min() * 0.998), p15 * 0.985)
+    sl_pct = ((p15 - sl) / p15) * 100
+    tp1, tp2 = p15 * (1 + t1_net + total_fee), p15 * (1 + t2_net + total_fee)
+    est_h = round((tp2 - p15) / atr1h, 1) if atr1h > 0 else 0
+    note = "❌ بڑا ٹرینڈ منفی ہے" if ("Bearish" in m_state and score < 4) else ("⚠️ لمبی اوپری وِک" if not wick_ok else ("🛡️ +1% پر SL انٹری پر لائیں" if score >= 4 and btc_safe else f"والیم: {vol_ratio:.1f}x"))
+
+    return {"coin": coin, "score": score, "pct": pct, "q_vol": q_vol, "display": f"{coin} {score}/5 ({pct:.2f}%)", "cap": captions[score], "state": m_state, "entry": p15, "sl": sl, "sl_pct": sl_pct, "tp1": tp1, "tp1_pct": ((tp1-p15)/p15)*100, "tp2": tp2, "tp2_pct": ((tp2-p15)/p15)*100, "est_h": est_h, "qty": capital/p15, "tf": " | ".join(tf_details), "note": note}
