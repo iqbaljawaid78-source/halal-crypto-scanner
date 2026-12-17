@@ -26,6 +26,24 @@ if not st.session_state.authenticated:
                     st.error("Invalid username or password!")
     st.stop()
 
+HALAL_COINS_LIST = (
+    "BTC, BNB, EPS, REEF, DF, UNI, COTI, TROY, REN, S, BURGER, CTSI, AION, BEL, UMA, "
+    "PERL, FLM, RUNE, ERN, FRONT, GRT, BLZ, LPT, AUDIO, LAZIO, POL, POLY, ICX, MASK, "
+    "AMPL, MITH, AXS, SLP, ONG, ONT, NBS, NKN, KEY, PNT, ETH, ETC, LTC, ALGO, DASH, "
+    "UFT, CVC, HTR, POLC, ICP, CAKE, MBOX, ATOM, MANA, SAND, POLS, MTL, TKO, PHA, MDX, "
+    "FLOW, CKB, AUCTION, UTK, FET, FIS, DOCK, VOXEL, DOT, DOGE, LSK, 1INCH, KP3R, XEM, "
+    "ILV, VANRY, JOE, OM, WAN, ACA, ACH, PENDLE, ID, BAR, FIDA, ADA, ADX, AERGO, AGLD, "
+    "ALICE, ALPINE, AMB, AMP, ANKR, ANT, APE, API3, APT, ARB, ARDR, ARKM, SOL, BCH, WIN, "
+    "DATA, SYS, CYBER, WOO, MC, PYR, TORN, CHZ, QI, INJ, ARPA, AR, ASTR, AST, ATA, AVA, "
+    "AVAX, ARK, BAKE, BAL, BAND, BAT, BETH, BICO, BIDR, BIFI, BNX, STORJ, EDU, EGLD, XRP, "
+    "TRX, HBAR, OAX, NEAR, C98, VET, LUNA, LUNC, IQ, LOOM, GFT, LTO, IMX, BSW, BTS, BTT, "
+    "CELO, CELR, CFX, OP, SUI, TRB, GALA, NTRN, CHR, CLV, COS, CRV, CTK, CTXC, DAR, DCR, "
+    "DEGO, DENT, DEXE, DGB, DIA, DODO, DREP, DUSK, ELF, ENJ, ENS, EOS, EPX, OGN, FARM, "
+    "FIL, FIO, FIRO, FLOKI, FLUX, LBR, PYTH, CLORE, FRAX, GLM, GLMR, GMT, GST, LINA, "
+    "GNO, GTC, HFT, HIGH, SNX, JASMY, IOTA, ORN, VRA, HIVE, HOOK, HOT, IDEX, IDRT, IOST, "
+    "IRIS, IOTX, ACE, SATOX, ZIG, JST, JTO, KAVA"
+)
+
 with st.sidebar:
     st.title("⚡ Pro Controls")
     if st.button("🚪 Logout", use_container_width=True):
@@ -34,8 +52,7 @@ with st.sidebar:
 
     st.divider()
     exchange = st.selectbox("🏦 Select Exchange:", ["Binance", "KuCoin", "MEXC"])
-    default_coins = "BTC, ETH, SOL, ADA, AVAX, LINK, DOT, ATOM, NEAR, LUMIA, STRK, SUI, ARB, OP, APT"
-    coins_input = st.text_area("📜 Halal Watchlist (comma-separated):", value=default_coins, height=110)
+    coins_input = st.text_area("📜 Halal Watchlist (195 Coins):", value=HALAL_COINS_LIST, height=130)
 
     st.divider()
     fee_type = st.radio("💸 Round-Trip Trading Fee:", ["Standard (0.20%)", "BNB/VIP Discount (0.15%)"])
@@ -93,15 +110,15 @@ if st.button(f"🚀 Scan Full Halal Watchlist ({exchange})", type="primary", use
     t0 = time.time()
     c_list = list(dict.fromkeys([c.strip().upper() for c in coins_input.split(",") if c.strip()]))
     results = []
-    with st.spinner(f"⚡ Scanning {len(c_list)} coins in parallel..."):
-        with ThreadPoolExecutor(max_workers=10) as ex:
+    with st.spinner(f"⚡ Scanning {len(c_list)} Halal coins in parallel..."):
+        with ThreadPoolExecutor(max_workers=25) as ex:
             futs = [ex.submit(analyze_coin, c, exchange, btc_safe, total_fee, target_t1_net, target_t2_net, capital) for c in c_list]
             for f in as_completed(futs):
                 if f.result():
                     results.append(f.result())
     if results:
         results.sort(key=lambda x: (x['score'], x['pct'], x['q_vol']), reverse=True)
-        st.success(f"✅ Scanned {len(results)} coins in {round(time.time()-t0, 2)}s (Ranked by Breakout Score & Volume)")
+        st.success(f"✅ Scanned {len(results)} active pairs out of {len(c_list)} in {round(time.time()-t0, 2)}s")
         for tp in [r for r in results if r['score'] >= 4 and btc_safe]:
             with st.container(border=True):
                 st.markdown(f"#### 🎯 {tp['display']} — {tp['cap']}")
