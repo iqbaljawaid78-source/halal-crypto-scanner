@@ -12,18 +12,18 @@ def get_active_symbols(exch):
             u = "https://data-api." + "binance.vision" + "/api/v3/ticker/24hr"
             r = session.get(u, timeout=6)
             if r.status_code == 200:
-                return {item['symbol'][:-4]: float(item['quoteVolume']) for item in r.json() if item['symbol'].endswith('USDT') and float(item['quoteVolume']) > 500000}
+                return {item['symbol'][:-4]: float(item['quoteVolume']) for item in r.json() if item['symbol'].endswith('USDT') and float(item['quoteVolume']) > 10000}
         elif exch == "KuCoin":
             u = "https://api." + "kucoin.com" + "/api/v1/market/allTickers"
             r = session.get(u, timeout=6)
             if r.status_code == 200:
                 tickers = r.json().get('data', {}).get('ticker', [])
-                return {t['symbol'][:-5]: float(t.get('volValue', 0)) for t in tickers if t['symbol'].endswith('-USDT') and float(t.get('volValue', 0)) > 200000}
+                return {t['symbol'][:-5]: float(t.get('volValue', 0)) for t in tickers if t['symbol'].endswith('-USDT') and float(t.get('volValue', 0)) > 10000}
         elif exch == "MEXC":
             u = "https://api." + "mexc.com" + "/api/v3/ticker/24hr"
             r = session.get(u, timeout=6)
             if r.status_code == 200:
-                return {item['symbol'][:-4]: float(item.get('quoteVolume', 0)) for item in r.json() if item['symbol'].endswith('USDT') and float(item.get('quoteVolume', 0)) > 200000}
+                return {item['symbol'][:-4]: float(item.get('quoteVolume', 0)) for item in r.json() if item['symbol'].endswith('USDT') and float(item.get('quoteVolume', 0)) > 10000}
     except:
         pass
     return {}
