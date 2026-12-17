@@ -42,22 +42,42 @@ with st.sidebar:
     auto_scan = st.checkbox("🔄 خودکار اسکین (ہر 15 منٹ بعد)", value=False)
     losses_today = st.number_input("آج کتنے اسٹاپ لاس ہٹ ہوئے؟", min_value=0, max_value=5, value=0)
 
-# --- تکنیکی انڈیکیٹرز کے فارمولے ---
-def get_klines(symbol, interval, limit=100):
-    endpoints = [
+# --- ڈیٹا حاصل کرنے کا فنکشن (Binance Vision + KuCoin Backup) ---
+def get_klines(symbol, interval, limit=65):
+    # 1. Binance Public Data Mirror
+    b_urls = [
         f"https://binance.vision{symbol}USDT&interval={interval}&limit={limit}",
         f"https://binance.com{symbol}USDT&interval={interval}&limit={limit}"
     ]
-    for url in endpoints:
+    for url in b_urls:
         try:
-            res = requests.get(url, timeout=6).json()
-            if isinstance(res, list) and len(res) > 0:
-                df = pd.DataFrame(res, columns=['time','open','high','low','close','vol','ct','qv','tr','tb','tq','ig'])
+            r = requests.get(url, timeout=5)
+            if r.status_code == 200:
+                res = r.json()
+                if isinstance(res, list) and len(res) > 30:
+                    df = pd.DataFrame(res, columns=['time','open','high','low','close','vol','ct','qv','tr','tb','tq','ig'])
+                    for col in ['open', 'high', 'low', 'close', 'vol']:
+                        df[col] = df[col].astype(float)
+                    return df
+        except:
+            pass
+
+    # 2. KuCoin Public Backup (اگر کسی کوائن کا ڈیٹا بائنانس مرر پر نہ ملے)
+    kc_map = {"15m": "15min", "30m": "30min", "1h": "1hour", "4h": "4hour", "1d": "1day"}
+    kc_tf = kc_map.get(interval, "15min")
+    try:
+        kc_url = f"https://kucoin.com{kc_tf}&symbol={symbol}-USDT"
+        r = requests.get(kc_url, timeout=5)
+        if r.status_code == 200:
+            data = r.json().get("data", [])
+            if isinstance(data, list) and len(data) > 30:
+                data = data[:limit][::-1]
+                df = pd.DataFrame(data, columns=['time','open','close','high','low','vol','turnover'])
                 for col in ['open', 'high', 'low', 'close', 'vol']:
                     df[col] = df[col].astype(float)
                 return df
-        except:
-            continue
+    except:
+        pass
     return None
 
 def calc_indicators(df):
@@ -130,7 +150,7 @@ if run_scan or auto_scan:
         
         for tf, (low_r, high_r) in ranges.items():
             df = get_klines(coin, tf, 60)
-            if df is None or len(df) < 50:
+            if df is None or len(df) < 35:
                 valid_coin = False
                 break
             price, ema20, ema50, rsi, atr = calc_indicators(df)
