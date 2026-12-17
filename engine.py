@@ -12,18 +12,18 @@ def get_active_symbols(exch):
             u = "https://data-api." + "binance.vision" + "/api/v3/ticker/24hr"
             r = session.get(u, timeout=6)
             if r.status_code == 200:
-                return {item['symbol'][:-4]: float(item['quoteVolume']) for item in r.json() if item['symbol'].endswith('USDT') and float(item['quoteVolume']) > 10000}
+                return {item['symbol'][:-4]: float(item['quoteVolume']) for item in r.json() if item['symbol'].endswith('USDT') and float(item['quoteVolume']) > 0}
         elif exch == "KuCoin":
             u = "https://api." + "kucoin.com" + "/api/v1/market/allTickers"
             r = session.get(u, timeout=6)
             if r.status_code == 200:
                 tickers = r.json().get('data', {}).get('ticker', [])
-                return {t['symbol'][:-5]: float(t.get('volValue', 0)) for t in tickers if t['symbol'].endswith('-USDT') and float(t.get('volValue', 0)) > 10000}
+                return {t['symbol'][:-5]: float(t.get('volValue', 0)) for t in tickers if t['symbol'].endswith('-USDT') and float(t.get('volValue', 0)) > 0}
         elif exch == "MEXC":
             u = "https://api." + "mexc.com" + "/api/v3/ticker/24hr"
             r = session.get(u, timeout=6)
             if r.status_code == 200:
-                return {item['symbol'][:-4]: float(item.get('quoteVolume', 0)) for item in r.json() if item['symbol'].endswith('USDT') and float(item.get('quoteVolume', 0)) > 10000}
+                return {item['symbol'][:-4]: float(item.get('quoteVolume', 0)) for item in r.json() if item['symbol'].endswith('USDT') and float(item.get('quoteVolume', 0)) > 0}
     except:
         pass
     return {}
@@ -104,8 +104,8 @@ def check_btc_guard(exch):
     c1, e1, _, _, _, adx1 = calc_indicators(df1)
     c4, e4, _, _, _, _ = calc_indicators(df4)
     if c1 >= e1 and c4 >= e4:
-        return True, f"BULLISH | ADX {adx1:.1f}"
-    return False, f"BEARISH / CAUTION | ADX {adx1:.1f}"
+        return True, f"🟢 BULLISH | ADX {adx1:.1f}"
+    return False, f"🔴 BEARISH | ADX {adx1:.1f}"
 
 def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol=0):
     ranges = {"15m": (55, 65), "30m": (53, 63), "1h": (50, 62), "4h": (48, 60), "1d": (45, 58)}
@@ -118,9 +118,9 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         tf_data[tf] = (df, price, ema20, ema50, rsi, atr, adx)
         if (low_r <= rsi <= high_r) and (price > ema20):
             score += 1
-            tf_details.append(f"{tf}:✓({rsi:.0f})")
+            tf_details.append(f"{tf}:✅({rsi:.0f})")
         else:
-            tf_details.append(f"{tf}:×({rsi:.0f})")
+            tf_details.append(f"{tf}:❌({rsi:.0f})")
 
     df_15, p15, e20_15, _, _, atr15, _ = tf_data["15m"]
     _, _, _, _, _, atr1h, adx1h = tf_data["1h"]
@@ -137,11 +137,11 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     wick_ok = (df_15['high'].iloc[-1] - max(p15, df_15['open'].iloc[-1])) <= (body * 1.5 + p15 * 0.001)
 
     if p4h > e20_4h and p1d >= e20_1d and adx1h >= 22:
-        m_state, t_bonus = f"▲ Bullish ({adx1h:.0f})", 1.0
+        m_state, t_bonus = f"📈 Bullish ({adx1h:.0f})", 1.0
     elif p4h < e20_4h and p1d < e20_1d:
-        m_state, t_bonus = f"▼ Bearish ({adx1h:.0f})", 0.2
+        m_state, t_bonus = f"📉 Bearish ({adx1h:.0f})", 0.2
     else:
-        m_state, t_bonus = f"◆ Sideways ({adx1h:.0f})", 0.6
+        m_state, t_bonus = f"↔️ Sideways ({adx1h:.0f})", 0.6
 
     tier_bounds = {5: (85.0, 99.8), 4: (70.0, 84.9), 3: (55.0, 69.9), 2: (35.0, 54.9), 1: (15.0, 34.9), 0: (2.0, 14.9)}
     low_b, high_b = tier_bounds[score]
@@ -150,7 +150,7 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         quality *= 0.65
     pct = round(low_b + (high_b - low_b) * min(quality, 1.0), 2)
 
-    captions = {5: "● Optimal", 4: "◈ Strong", 3: "◇ Watch", 2: "▽ Weak", 1: "△ Caution", 0: "✕ Avoid"}
+    captions = {5: "🟢 Optimal", 4: "🔵 Strong", 3: "🟡 Watch", 2: "🟠 Weak", 1: "🟤 Caution", 0: "🔴 Avoid"}
     combined_status = f"{captions[score]} | {m_state}"
 
     sl = max(min(p15 - (atr15 * 1.5), df_15['low'].iloc[-6:].min() * 0.998), p15 * 0.985)
