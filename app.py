@@ -104,7 +104,7 @@ if st.button(f"🚀 پوری حلال فہرست اسکین کریں ({exchange}
         st.success(f"✅ {len(results)} کوائنز صرف {round(time.time()-t0, 2)} سیکنڈ میں اسکین ہو گئے!")
         for tp in [r for r in results if r['score'] >= 4 and btc_safe]:
             with st.container(border=True):
-                st.markdown(f"#### 🎯 {tp['display']} — {tp['cap']} | {tp['state']}")
+                st.markdown(f"#### 🎯 {tp['display']} — {tp['cap']}")
                 k1, k2, k3, k4 = st.columns(4)
                 k1.metric("Buy Entry", f"${tp['entry']:.5f}", f"{tp['qty']:.2f} کوائنز")
                 k2.metric("SL Trigger", f"${tp['sl']:.5f}", f"-{tp['sl_pct']:.2f}%", delta_color="inverse")
@@ -113,4 +113,22 @@ if st.button(f"🚀 پوری حلال فہرست اسکین کریں ({exchange}
                 st.caption(f"⏳ متوقع وقت: ~{tp['est_h']} گھنٹے | {tp['note']}")
             if ntfy_topic:
                 send_ntfy(ntfy_topic, f"Halal Signal: {tp['coin']}", f"{tp['display']} ({exchange})\nEntry: {tp['entry']:.5f}\nSL: {tp['sl']:.5f}\nTP1: {tp['tp1']:.5f}\nTP2: {tp['tp2']:.5f}")
-                st.dataframe(pd.DataFrame([{"کوائن و بریک آؤٹ چانس": r['display'], "درجہ و رجحان": r['cap'], "انٹری (Buy)": f"${r['entry']:.5f}".rstrip('0').rstrip('.'), "اسٹاپ لاس (SL)": f"${r['sl']:.5f}".rstrip('0').rstrip('.') + f" (-{r['sl_pct']:.2f}%)", "ٹارگٹ 1 (T1)": f"${r['tp1']:.5f}".rstrip('0').rstrip('.') + f" (+{r['tp1_pct']:.2f}%)", "ٹارگٹ 2 (T2)": f"${r['tp2']:.5f}".rstrip('0').rstrip('.') + f" (+{r['tp2_pct']:.2f}%)", "متوقع وقت": f"~{r['est_h']} گھنٹے", "ٹائم فریمز": r['tf'], "نوٹ": r['note']} for r in results]), use_container_width=True, hide_index=True)
+        rows = []
+        for r in results:
+            rows.append({
+                "کوائن و بریک آؤٹ چانس": r['display'],
+                "درجہ و رجحان": r['cap'],
+                "انٹری (Buy)": f"${r['entry']:.5f}".rstrip('0').rstrip('.'),
+                "اسٹاپ لاس (SL)": f"${r['sl']:.5f}".rstrip('0').rstrip('.') + f" (-{r['sl_pct']:.2f}%)",
+                "ٹارگٹ 1 (T1)": f"${r['tp1']:.5f}".rstrip('0').rstrip('.') + f" (+{r['tp1_pct']:.2f}%)",
+                "ٹارگٹ 2 (T2)": f"${r['tp2']:.5f}".rstrip('0').rstrip('.') + f" (+{r['tp2_pct']:.2f}%)",
+                "متوقع وقت": f"~{r['est_h']} گھنٹے",
+                "ٹائم فریمز": r['tf'],
+                "نوٹ": r['note']
+            })
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    else:
+        st.warning("کوئی ڈیٹا موصول نہیں ہوا۔")
+    if auto_scan:
+        time.sleep(900)
+        st.rerun()
