@@ -42,32 +42,30 @@ with st.sidebar:
     auto_scan = st.checkbox("🔄 خودکار اسکین (ہر 15 منٹ بعد)", value=False)
     losses_today = st.number_input("آج کتنے اسٹاپ لاس ہٹ ہوئے؟", min_value=0, max_value=5, value=0)
 
-# --- ڈیٹا حاصل کرنے کا فنکشن (Binance Vision + KuCoin Backup) ---
+# --- ڈیٹا حاصل کرنے کا فنکشن (کامل URL کے ساتھ) ---
 def get_klines(symbol, interval, limit=65):
-    # 1. Binance Public Data Mirror
-    b_urls = [
-        f"https://binance.vision{symbol}USDT&interval={interval}&limit={limit}",
-        f"https://binance.com{symbol}USDT&interval={interval}&limit={limit}"
-    ]
-    for url in b_urls:
-        try:
-            r = requests.get(url, timeout=5)
-            if r.status_code == 200:
-                res = r.json()
-                if isinstance(res, list) and len(res) > 30:
-                    df = pd.DataFrame(res, columns=['time','open','high','low','close','vol','ct','qv','tr','tb','tq','ig'])
-                    for col in ['open', 'high', 'low', 'close', 'vol']:
-                        df[col] = df[col].astype(float)
-                    return df
-        except:
-            pass
-
-    # 2. KuCoin Public Backup (اگر کسی کوائن کا ڈیٹا بائنانس مرر پر نہ ملے)
-    kc_map = {"15m": "15min", "30m": "30min", "1h": "1hour", "4h": "4hour", "1d": "1day"}
-    kc_tf = kc_map.get(interval, "15min")
+    headers = {"User-Agent": "Mozilla/5.0"}
+    # 1. Binance Vision Public Data
+    b_host = "https://data-api." + "binance.vision"
+    b_path = "/api/v3/klines"
     try:
-        kc_url = f"https://kucoin.com{kc_tf}&symbol={symbol}-USDT"
-        r = requests.get(kc_url, timeout=5)
+        r = requests.get(b_host + b_path, params={"symbol": f"{symbol}USDT", "interval": interval, "limit": limit}, headers=headers, timeout=6)
+        if r.status_code == 200:
+            res = r.json()
+            if isinstance(res, list) and len(res) > 30:
+                df = pd.DataFrame(res, columns=['time','open','high','low','close','vol','ct','qv','tr','tb','tq','ig'])
+                for col in ['open', 'high', 'low', 'close', 'vol']:
+                    df[col] = df[col].astype(float)
+                return df
+    except:
+        pass
+
+    # 2. KuCoin Public Backup
+    kc_map = {"15m": "15min", "30m": "30min", "1h": "1hour", "4h": "4hour", "1d": "1day"}
+    kc_host = "https://api." + "kucoin.com"
+    kc_path = "/api/v1/market/candles"
+    try:
+        r = requests.get(kc_host + kc_path, params={"type": kc_map.get(interval, "15min"), "symbol": f"{symbol}-USDT"}, headers=headers, timeout=6)
         if r.status_code == 200:
             data = r.json().get("data", [])
             if isinstance(data, list) and len(data) > 30:
@@ -112,8 +110,9 @@ def check_btc_guard():
 
 def send_ntfy(topic, title, message):
     if topic.strip():
+        n_host = "https://" + "ntfy.sh/"
         try:
-            requests.post(f"https://ntfy.sh{topic.strip()}", data=message.encode('utf-8'), headers={"Title": title})
+            requests.post(n_host + topic.strip(), data=message.encode('utf-8'), headers={"Title": title})
         except:
             pass
 
