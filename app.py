@@ -113,9 +113,4 @@ if st.button(f"🚀 پوری حلال فہرست اسکین کریں ({exchange}
                 st.caption(f"⏳ متوقع وقت: ~{tp['est_h']} گھنٹے | {tp['note']}")
             if ntfy_topic:
                 send_ntfy(ntfy_topic, f"Halal Signal: {tp['coin']}", f"{tp['display']} ({exchange})\nEntry: {tp['entry']:.5f}\nSL: {tp['sl']:.5f}\nTP1: {tp['tp1']:.5f}\nTP2: {tp['tp2']:.5f}")
-        st.dataframe(pd.DataFrame([{"کوائن و اسکور": r['display'], "درجہ": r['cap'], "مارکیٹ کی حالت": r['state'], "انٹری (Buy)": f"${r['entry']:.5f}".rstrip('0').rstrip('.'), "اسٹاپ لاس (SL)": f"${r['sl']:.5f}".rstrip('0').rstrip('.') + f" (-{r['sl_pct']:.2f}%)", "ٹارگٹ 1 (T1)": f"${r['tp1']:.5f}".rstrip('0').rstrip('.') + f" (+{r['tp1_pct']:.2f}%)", "ٹارگٹ 2 (T2)": f"${r['tp2']:.5f}".rstrip('0').rstrip('.') + f" (+{r['tp2_pct']:.2f}%)", "متوقع وقت": f"~{r['est_h']} گھنٹے", "ٹائم فریمز": r['tf'], "نوٹ": r['note']} for r in results]), use_container_width=True, hide_index=True)
-    else:
-        st.warning("کوئی ڈیٹا موصول نہیں ہوا۔")
-    if auto_scan:
-        time.sleep(900)
-        st.rerun()
+                st.dataframe(pd.DataFrame([{"کوائن و بریک آؤٹ چانس": r['display'], "درجہ و رجحان": r['cap'], "انٹری (Buy)": f"${r['entry']:.5f}".rstrip('0').rstrip('.'), "اسٹاپ لاس (SL)": f"${r['sl']:.5f}".rstrip('0').rstrip('.') + f" (-{r['sl_pct']:.2f}%)", "ٹارگٹ 1 (T1)": f"${r['tp1']:.5f}".rstrip('0').rstrip('.') + f" (+{r['tp1_pct']:.2f}%)", "ٹارگٹ 2 (T2)": f"${r['tp2']:.5f}".rstrip('0').rstrip('.') + f" (+{r['tp2_pct']:.2f}%)", "متوقع وقت": f"~{r['est_h']} گھنٹے", "ٹائم فریمز": r['tf'], "نوٹ": r['note']} for r in results]), use_container_width=True, hide_index=True)
