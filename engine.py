@@ -1,17 +1,45 @@
 import requests
 import pandas as pd
 import numpy as np
+import time
 
-def get_klines(symbol, interval, exch="Binance", limit=65):
-    headers = {"User-Agent": "Mozilla/5.0"}
+session = requests.Session()
+session.headers.update({"User-Agent": "Mozilla/5.0"})
+
+def get_active_symbols(exch):
+    try:
+        if exch == "Binance":
+            u = "https://data-api." + "binance.vision" + "/api/v3/ticker/24hr"
+            r = session.get(u, timeout=6)
+            if r.status_code == 200:
+                return {item['symbol'][:-4]: float(item['quoteVolume']) for item in r.json() if item['symbol'].endswith('USDT') and float(item['quoteVolume']) > 500000}
+        elif exch == "KuCoin":
+            u = "https://api." + "kucoin.com" + "/api/v1/market/allTickers"
+            r = session.get(u, timeout=6)
+            if r.status_code == 200:
+                tickers = r.json().get('data', {}).get('ticker', [])
+                return {t['symbol'][:-5]: float(t.get('volValue', 0)) for t in tickers if t['symbol'].endswith('-USDT') and float(t.get('volValue', 0)) > 200000}
+        elif exch == "MEXC":
+            u = "https://api." + "mexc.com" + "/api/v3/ticker/24hr"
+            r = session.get(u, timeout=6)
+            if r.status_code == 200:
+                return {item['symbol'][:-4]: float(item.get('quoteVolume', 0)) for item in r.json() if item['symbol'].endswith('USDT') and float(item.get('quoteVolume', 0)) > 200000}
+    except:
+        pass
+    return {}
+
+def get_klines(symbol, interval, exch="Binance", limit=65, start_ms=None):
     s = symbol.strip().upper()
     if exch == "Binance":
         u = "https://data-api." + "binance.vision" + "/api/v3/klines"
+        params = {"symbol": f"{s}USDT", "interval": interval, "limit": limit}
+        if start_ms:
+            params["startTime"] = int(start_ms)
         try:
-            r = requests.get(u, params={"symbol": f"{s}USDT", "interval": interval, "limit": limit}, headers=headers, timeout=5)
-            if r.status_code == 200 and isinstance(r.json(), list) and len(r.json()) > 35:
+            r = session.get(u, params=params, timeout=4)
+            if r.status_code == 200 and isinstance(r.json(), list) and len(r.json()) > 5:
                 df = pd.DataFrame(r.json(), columns=['time','open','high','low','close','vol','ct','qv','tr','tb','tq','ig'])
-                for c in ['open', 'high', 'low', 'close', 'vol', 'qv']:
+                for c in ['time', 'open', 'high', 'low', 'close', 'vol', 'qv']:
                     df[c] = df[c].astype(float)
                 return df
         except:
@@ -19,24 +47,31 @@ def get_klines(symbol, interval, exch="Binance", limit=65):
     elif exch == "KuCoin":
         m = {"15m": "15min", "30m": "30min", "1h": "1hour", "4h": "4hour", "1d": "1day"}
         u = "https://api." + "kucoin.com" + "/api/v1/market/candles"
+        params = {"type": m.get(interval, "15min"), "symbol": f"{s}-USDT"}
+        if start_ms:
+            params["startAt"] = int(start_ms / 1000)
         try:
-            r = requests.get(u, params={"type": m.get(interval, "15min"), "symbol": f"{s}-USDT"}, headers=headers, timeout=5)
+            r = session.get(u, params=params, timeout=4)
             d = r.json().get("data", []) if r.status_code == 200 else []
-            if isinstance(d, list) and len(d) > 35:
+            if isinstance(d, list) and len(d) > 5:
                 df = pd.DataFrame(d[:limit][::-1], columns=['time','open','close','high','low','vol','qv'])
-                for c in ['open', 'high', 'low', 'close', 'vol', 'qv']:
+                for c in ['time', 'open', 'high', 'low', 'close', 'vol', 'qv']:
                     df[c] = df[c].astype(float)
+                df['time'] = df['time'] * 1000
                 return df
         except:
             pass
     elif exch == "MEXC":
         m = {"15m": "15m", "30m": "30m", "1h": "60m", "4h": "4h", "1d": "1d"}
         u = "https://api." + "mexc.com" + "/api/v3/klines"
+        params = {"symbol": f"{s}USDT", "interval": m.get(interval, "15m"), "limit": limit}
+        if start_ms:
+            params["startTime"] = int(start_ms)
         try:
-            r = requests.get(u, params={"symbol": f"{s}USDT", "interval": m.get(interval, "15m"), "limit": limit}, headers=headers, timeout=5)
-            if r.status_code == 200 and isinstance(r.json(), list) and len(r.json()) > 35:
+            r = session.get(u, params=params, timeout=4)
+            if r.status_code == 200 and isinstance(r.json(), list) and len(r.json()) > 5:
                 df = pd.DataFrame(r.json(), columns=['time','open','high','low','close','vol','ct','qv'])
-                for c in ['open', 'high', 'low', 'close', 'vol', 'qv']:
+                for c in ['time', 'open', 'high', 'low', 'close', 'vol', 'qv']:
                     df[c] = df[c].astype(float)
                 return df
         except:
@@ -63,29 +98,29 @@ def calc_indicators(df):
     return close.iloc[-1], ema20, ema50, rsi, atr, adx
 
 def check_btc_guard(exch):
-    df1, df4 = get_klines("BTC", "1h", exch, 60), get_klines("BTC", "4h", exch, 60)
+    df1, df4 = get_klines("BTC", "1h", exch, 55), get_klines("BTC", "4h", exch, 55)
     if df1 is None or df4 is None:
-        return True, "⚠️ Data Unavailable"
+        return True, "Feed Unavailable"
     c1, e1, _, _, _, adx1 = calc_indicators(df1)
     c4, e4, _, _, _, _ = calc_indicators(df4)
     if c1 >= e1 and c4 >= e4:
-        return True, f"🟢 Safe (Bullish | ADX: {adx1:.1f})"
-    return False, f"🔴 Caution (Bearish | ADX: {adx1:.1f})"
+        return True, f"BULLISH | ADX {adx1:.1f}"
+    return False, f"BEARISH / CAUTION | ADX {adx1:.1f}"
 
-def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital):
+def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol=0):
     ranges = {"15m": (55, 65), "30m": (53, 63), "1h": (50, 62), "4h": (48, 60), "1d": (45, 58)}
     score, tf_details, tf_data = 0, [], {}
     for tf, (low_r, high_r) in ranges.items():
-        df = get_klines(coin, tf, exch, 60)
+        df = get_klines(coin, tf, exch, 55)
         if df is None or len(df) < 35:
             return None
         price, ema20, ema50, rsi, atr, adx = calc_indicators(df)
         tf_data[tf] = (df, price, ema20, ema50, rsi, atr, adx)
         if (low_r <= rsi <= high_r) and (price > ema20):
             score += 1
-            tf_details.append(f"{tf}:✅({rsi:.0f})")
+            tf_details.append(f"{tf}:✓({rsi:.0f})")
         else:
-            tf_details.append(f"{tf}:❌({rsi:.0f})")
+            tf_details.append(f"{tf}:×({rsi:.0f})")
 
     df_15, p15, e20_15, _, _, atr15, _ = tf_data["15m"]
     _, _, _, _, _, atr1h, adx1h = tf_data["1h"]
@@ -95,34 +130,48 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital):
     avg_vol = df_15['vol'].iloc[-21:-1].mean()
     curr_vol = df_15['vol'].iloc[-1]
     vol_ratio = (curr_vol / avg_vol) if avg_vol > 0 else 1.0
-    q_vol = df_15['qv'].iloc[-96:].sum() if 'qv' in df_15 else (curr_vol * p15 * 96)
+    if q_vol == 0:
+        q_vol = df_15['qv'].iloc[-96:].sum() if 'qv' in df_15 else (curr_vol * p15 * 96)
+
     body = abs(p15 - df_15['open'].iloc[-1])
     wick_ok = (df_15['high'].iloc[-1] - max(p15, df_15['open'].iloc[-1])) <= (body * 1.5 + p15 * 0.001)
 
     if p4h > e20_4h and p1d >= e20_1d and adx1h >= 22:
-        m_state, t_bonus = f"📈 Bullish ({adx1h:.0f})", 1.0
+        m_state, t_bonus = f"▲ Bullish ({adx1h:.0f})", 1.0
     elif p4h < e20_4h and p1d < e20_1d:
-        m_state, t_bonus = f"📉 Bearish ({adx1h:.0f})", 0.2
+        m_state, t_bonus = f"▼ Bearish ({adx1h:.0f})", 0.2
     else:
-        m_state, t_bonus = f"↔️ Sideways ({adx1h:.0f})", 0.6
+        m_state, t_bonus = f"◆ Sideways ({adx1h:.0f})", 0.6
 
     tier_bounds = {5: (85.0, 99.8), 4: (70.0, 84.9), 3: (55.0, 69.9), 2: (35.0, 54.9), 1: (15.0, 34.9), 0: (2.0, 14.9)}
     low_b, high_b = tier_bounds[score]
-    vol_factor = min(vol_ratio / 2.5, 1.0) * 0.45
-    adx_factor = min(adx1h / 35.0, 1.0) * 0.30
-    trend_factor = t_bonus * 0.25
-    quality = vol_factor + adx_factor + trend_factor
+    quality = (min(vol_ratio / 2.5, 1.0) * 0.45) + (min(adx1h / 35.0, 1.0) * 0.30) + (t_bonus * 0.25)
     if not wick_ok:
         quality *= 0.65
     pct = round(low_b + (high_b - low_b) * min(quality, 1.0), 2)
 
-    captions = {5: "🟢 Optimal", 4: "🟦 Strong", 3: "🟡 Watch", 2: "🟠 Weak", 1: "🟤 Caution", 0: "🔴 Avoid"}
+    captions = {5: "● Optimal", 4: "◈ Strong", 3: "◇ Watch", 2: "▽ Weak", 1: "△ Caution", 0: "✕ Avoid"}
     combined_status = f"{captions[score]} | {m_state}"
 
     sl = max(min(p15 - (atr15 * 1.5), df_15['low'].iloc[-6:].min() * 0.998), p15 * 0.985)
     sl_pct = ((p15 - sl) / p15) * 100
     tp1, tp2 = p15 * (1 + t1_net + total_fee), p15 * (1 + t2_net + total_fee)
     est_h = round((tp2 - p15) / atr1h, 1) if atr1h > 0 else 0
-    note = "❌ HTF Bearish (1D/4H)" if ("Bearish" in m_state and score < 4) else ("⚠️ Long Upper Wick" if not wick_ok else ("🛡️ Move SL to Entry at +1%" if score >= 4 and btc_safe else f"Vol Ratio: {vol_ratio:.1f}x"))
+    note = "HTF Bearish (1D/4H)" if ("Bearish" in m_state and score < 4) else ("Upper Wick Rejection" if not wick_ok else ("Move SL to Entry at +1%" if score >= 4 and btc_safe else f"Vol Ratio: {vol_ratio:.1f}x"))
 
-    return {"coin": coin, "score": score, "pct": pct, "q_vol": q_vol, "display": f"{coin} {score}/5 ({pct:.2f}%)", "cap": combined_status, "state": m_state, "entry": p15, "sl": sl, "sl_pct": sl_pct, "tp1": tp1, "tp1_pct": ((tp1-p15)/p15)*100, "tp2": tp2, "tp2_pct": ((tp2-p15)/p15)*100, "est_h": est_h, "qty": capital/p15, "tf": " | ".join(tf_details), "note": note}
+    return {"coin": coin, "exch": exch, "score": score, "pct": pct, "q_vol": q_vol, "display": f"{coin} {score}/5 ({pct:.2f}%)", "cap": combined_status, "entry": p15, "sl": sl, "sl_pct": sl_pct, "tp1": tp1, "tp1_pct": ((tp1-p15)/p15)*100, "tp2": tp2, "tp2_pct": ((tp2-p15)/p15)*100, "est_h": est_h, "qty": capital/p15, "tf": " | ".join(tf_details), "note": note, "ts": int(time.time() * 1000)}
+
+def audit_signal(sig):
+    df = get_klines(sig['coin'], "15m", sig['exch'], limit=100, start_ms=sig['ts'])
+    if df is None or len(df) == 0:
+        return "Pending", 0.0
+    max_h = df['high'].max()
+    min_l = df['low'].min()
+    curr = df['close'].iloc[-1]
+    if min_l <= sig['sl']:
+        return "SL Hit (-Loss)", curr
+    if max_h >= sig['tp2']:
+        return "TP2 Hit (Full Win)", curr
+    if max_h >= sig['tp1']:
+        return "TP1 Hit (Safe Win)", curr
+    return "Active / Open", curr
