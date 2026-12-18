@@ -31,8 +31,14 @@ if not st.session_state.authenticated:
                     st.error("Invalid credentials.")
     st.stop()
 
-def fmt_p(val):
-    return f"${val:.6f}".rstrip('0').rstrip('.') if val < 1 else f"${val:.4f}".rstrip('0').rstrip('.')
+def fmt_p(p: float) -> str:
+    if p >= 1:
+        return f"${p:,.4f}"
+    if p >= 0.01:
+        return f"${p:.5f}"
+    if p >= 0.0001:
+        return f"${p:.6f}"
+    return f"${p:.8f}"
 
 def send_ntfy(topic, title, message):
     if topic.strip():
@@ -72,7 +78,6 @@ if losses_today >= 2:
 render_kpis(btc_status, target_t1_net, target_t2_net, capital, losses_today)
 st.write("")
 tab_scan, tab_perf = st.tabs(["▣ Live Market Scanner", "▣ Signal Tracker & Win-Rate Audit"])
-
 with tab_scan:
     sc1, sc2 = st.columns([3.5, 1])
     search_coin = sc1.text_input("Quick Symbol Lookup", placeholder="Instant single-coin analysis (e.g., ALGO, SUI, NEAR)...", label_visibility="collapsed")
@@ -93,6 +98,11 @@ with tab_scan:
                 st.warning(f"Symbol '{search_coin.upper()}' unavailable on {exchange}.")
 
     st.divider()
+    override_btc = False
+    if not btc_safe:
+        st.warning("⚠️ BTC Guard is BEARISH: Trade entries are locked to protect capital.")
+        override_btc = st.checkbox("Override BTC Guard & show entry prices anyway (At your own risk)")
+
     if st.button(f"Run High-Speed Watchlist Scan ({exchange})", type="primary", use_container_width=True) or auto_scan:
         t0 = time.time()
         raw_list = list(dict.fromkeys([c.strip().upper() for c in coins_input.split(",") if c.strip()]))
@@ -111,15 +121,15 @@ with tab_scan:
             results.sort(key=lambda x: (x['score'], x['pct'], x['q_vol']), reverse=True)
             st.success(f"Completed: {len(results)} liquid pairs scanned in {round(time.time()-t0, 2)}s")
 
-            top_signals = [r for r in results if r['score'] >= 4 and btc_safe]
+            top_signals = [r for r in results if r['score'] >= 4 and (btc_safe or override_btc)]
             if top_signals:
                 st.markdown("#### ◈ Actionable OCO Trade Setups")
                 for tp in top_signals:
                     if not any(x['coin'] == tp['coin'] and abs(x['ts'] - tp['ts']) < 3600000 for x in st.session_state.signal_log):
                         st.session_state.signal_log.append({
                             "time": datetime.now().strftime("%Y-%m-%d %H:%M"), "exch": exchange, "coin": tp['coin'],
-                            "score": tp['display'], "entry": tp['entry'], "sl": tp['sl'], "tp1": tp['tp1'], "tp2": tp['tp2'],
-                            "ts": tp['ts'], "status": "Pending"
+                            "tier": tp['tier'], "score": tp['display'], "entry": tp['entry'], "sl": tp['sl'],
+                            "tp1": tp['tp1'], "tp2": tp['tp2'], "ts": tp['ts'], "status": "Pending"
                         })
                     with st.container(border=True):
                         st.markdown(f"**{tp['display']}**  —  `{tp['cap']}`")
@@ -129,10 +139,23 @@ with tab_scan:
                         c_c.metric("TP1 (Safe)", fmt_p(tp['tp1']), f"+{tp['tp1_pct']:.2f}%")
                         c_d.metric("TP2 (Full)", fmt_p(tp['tp2']), f"+{tp['tp2_pct']:.2f}%")
                         st.caption(f"Est. Time: ~{tp['est_h']} hrs  |  {tp['note']}  |  Auto-logged to Tracker")
-                    if ntfy_topic:
+                    if ntfy_topic and btc_safe:
                         send_ntfy(ntfy_topic, f"Quant Signal: {tp['coin']}", f"{tp['display']} ({exchange})\nEntry: {fmt_p(tp['entry'])}\nSL: {fmt_p(tp['sl'])}\nTP1: {fmt_p(tp['tp1'])}\nTP2: {fmt_p(tp['tp2'])}")
 
-            rows = [{"Coin & Breakout %": r['display'], "Tier & Trend (ADX)": r['cap'], "Buy Entry": fmt_p(r['entry']), "Stop-Loss (SL)": f"{fmt_p(r['sl'])} (-{r['sl_pct']:.2f}%)", "Target 1 (T1)": f"{fmt_p(r['tp1'])} (+{r['tp1_pct']:.2f}%)", "Target 2 (T2)": f"{fmt_p(r['tp2'])} (+{r['tp2_pct']:.2f}%)", "Est. Time": f"~{r['est_h']}h", "Timeframes [RSI(14)]": r['tf'], "Risk Protocol": r['note']} for r in results]
+            show_levels = btc_safe or override_btc
+            rows = []
+            for r in results:
+                rows.append({
+                    "Coin & Tech Score": r['display'],
+                    "Tier & Trend (ADX)": r['cap'],
+                    "Buy Entry": fmt_p(r['entry']) if show_levels else "🔒 BTC Bearish",
+                    "Stop-Loss (SL)": f"{fmt_p(r['sl'])} (-{r['sl_pct']:.2f}%)" if show_levels else "—",
+                    "Target 1 (T1)": f"{fmt_p(r['tp1'])} (+{r['tp1_pct']:.2f}%)" if show_levels else "—",
+                    "Target 2 (T2)": f"{fmt_p(r['tp2'])} (+{r['tp2_pct']:.2f}%)" if show_levels else "—",
+                    "Est. Time": f"~{r['est_h']}h",
+                    "Timeframes [RSI(14)]": r['tf'],
+                    "Risk Protocol": r['note']
+                })
             st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
         else:
             st.warning("No active feed data returned.")
@@ -142,8 +165,8 @@ with tab_scan:
             st.rerun()
 
 with tab_perf:
-    st.markdown("#### ▣ Live Signal Audit & Model Accuracy")
-    st.caption("All 4/5 and 5/5 setups are logged automatically. Click below to audit actual market candles against Entry, SL, TP1, and TP2.")
+    st.markdown("#### ▣ Live Signal Audit & Tier Win-Rate")
+    st.caption("Tracks real market outcomes for logged setups so you can verify actual Win-Rate by Tier (5/5 vs 4/5).")
     if st.button("Audit Live Market Results Now", type="primary"):
         for item in st.session_state.signal_log:
             status, curr_p = audit_signal(item)
@@ -157,9 +180,14 @@ with tab_perf:
         closed = wins + losses
         win_rate = round((wins / closed) * 100, 1) if closed > 0 else 0.0
 
+        t5 = [x for x in logs if x.get('tier') == "5/5"]
+        t4 = [x for x in logs if x.get('tier') == "4/5"]
+        t5_w = sum(1 for x in t5 if "Win" in x['status'])
+        t4_w = sum(1 for x in t4 if "Win" in x['status'])
+
         p1, p2, p3, p4 = st.columns(4)
-        p1.metric("Total Signals Logged", len(logs))
-        p2.metric("Wins (TP1 / TP2 Hit)", wins)
+        p1.metric("Total Signals Logged", len(logs), f"5/5: {len(t5)} | 4/5: {len(t4)}")
+        p2.metric("Wins (TP1 / TP2 Hit)", wins, f"5/5 Wins: {t5_w} | 4/5 Wins: {t4_w}")
         p3.metric("Losses (SL Hit)", losses)
         p4.metric("Verified Win-Rate", f"{win_rate}%")
 
@@ -169,5 +197,4 @@ with tab_perf:
             st.session_state.signal_log = []
             st.rerun()
     else:
-        st.info("No signals logged yet. Run a scan in the first tab—any 4/5 or 5/5 setup will automatically appear here.")
-
+        st.info("No signals logged yet. Run a scan when BTC Guard is Bullish (or override it) to start collecting live performance data.")
