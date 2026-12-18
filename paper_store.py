@@ -5,10 +5,14 @@ import pandas as pd
 from paper_engine import fetch_candles, evaluate
 
 FILE = "paper_trades.csv"
-COLS = ["id", "symbol", "exchange", "opened_at", "entry", "sl", "t1", "t2",
-        "exit_target", "est_hours", "score_n", "score_pts", "tier", "btc_state",
-        "capital", "fee_pct", "status", "closed_at", "exit_price", "hit_hours",
-        "pnl_pct", "pnl_usdt", "runup_pct", "drawdown_pct", "time_verdict"]
+COLS = [
+    "id", "symbol", "exchange", "opened_at", "entry", "sl", "t1", "t2",
+    "exit_target", "est_hours", "score_n", "score_pts", "tier", "btc_state", "override",
+    "capital", "fee_pct", "status", "closed_at", "exit_price", "hit_hours",
+    "pnl_pct", "pnl_usdt", "runup_pct", "drawdown_pct", "time_verdict",
+    "t1_status", "t1_pnl_pct", "t1_pnl_usdt", "t1_hit_h", "t1_verdict",
+    "t2_status", "t2_pnl_pct", "t2_pnl_usdt", "t2_hit_h", "t2_verdict"
+]
 
 def now_utc():
     return datetime.now(timezone.utc)
@@ -28,7 +32,7 @@ def load():
 def save(df):
     df.to_csv(FILE, index=False)
 
-def add_trade(sig, exit_target, capital, fee_pct):
+def add_trade(sig, capital, fee_pct, override_used=False):
     df = load()
     if ((df["symbol"] == sig["symbol"]) & (df["status"] == "OPEN")).any():
         return False, f"{sig['symbol']} کا پریکٹس ٹریڈ پہلے سے کھلا ہے۔"
@@ -39,15 +43,17 @@ def add_trade(sig, exit_target, capital, fee_pct):
         "opened_at": now_utc().isoformat(),
         "entry": str(sig["entry"]), "sl": str(sig["sl"]),
         "t1": str(sig["t1"]), "t2": str(sig["t2"]),
-        "exit_target": str(exit_target), "est_hours": str(sig["est_hours"]),
+        "exit_target": "BOTH", "est_hours": str(sig["est_hours"]),
         "score_n": str(sig["score_n"]), "score_pts": str(sig["score_pts"]),
-        "tier": str(sig.get("tier", "")), "btc_state": str(sig.get("btc_state", "")),
+        "tier": str(sig.get("tier", f"{sig['score_n']}/5")),
+        "btc_state": str(sig.get("btc_state", "UNKNOWN")),
+        "override": "ON" if override_used else "OFF",
         "capital": str(capital), "fee_pct": str(fee_pct), "status": "OPEN",
     })
     new = pd.DataFrame([row])
     df = new if df.empty else pd.concat([df, new], ignore_index=True)
     save(df)
-    return True, "پریکٹس ٹریڈ شروع ہو گیا۔"
+    return True, "پریکٹس ٹریڈ شروع ہو گیا (T1 اور T2 دونوں کا ریکارڈ خودکار محفوظ ہوگا)۔"
 
 def refresh_open_trades():
     df = load()
