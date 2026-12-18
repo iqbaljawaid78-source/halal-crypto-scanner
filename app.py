@@ -128,7 +128,7 @@ with tab_scan:
                     if not any(x['coin'] == tp['coin'] and abs(x['ts'] - tp['ts']) < 3600000 for x in st.session_state.signal_log):
                         st.session_state.signal_log.append({
                             "time": datetime.now().strftime("%Y-%m-%d %H:%M"), "exch": exchange, "coin": tp['coin'],
-                            "tier": tp['tier'], "score": tp['display'], "entry": tp['entry'], "sl": tp['sl'],
+                                                        "tier": tp.get('tier', f"{tp['score']}/5"), "score": tp['display'], "entry": tp['entry'], "sl": tp['sl'],
                             "tp1": tp['tp1'], "tp2": tp['tp2'], "ts": tp['ts'], "status": "Pending"
                         })
                     with st.container(border=True):
