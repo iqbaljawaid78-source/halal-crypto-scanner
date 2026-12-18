@@ -24,10 +24,16 @@ def render_rs_tab(results, main_signals=None, capital=100.0, fee_pct=0.20, overr
             continue
         filtered.append(r)
         ms = main_scores.get(r["symbol"])
+        sig = sig_map.get(r["symbol"])
+        
+        flags_list = list(r["flags"])
+        if sig and not sig.get("good_rr", True):
+            flags_list.append("weak R/R")
+            
         rows.append({
             "Coin": r["symbol"],
             "Strength": f"{r['score']}/5",
-            "Confluence": "✅" if ms and ms[0] >= 3 else "",
+            "Confluence": f"{ms[0]}/5" if ms else "n/a",
             "Price": fmt_price(r["price"]),
             "24h": f"{r['ret24']:+.1f}%",
             "BTC 24h": f"{r['btc24']:+.1f}%",
@@ -35,7 +41,7 @@ def render_rs_tab(results, main_signals=None, capital=100.0, fee_pct=0.20, overr
             "RS 6h": f"{r['rs6']:+.1f}%",
             "Vol": f"{r['vol_ratio']:.1f}x",
             "RSI": f"{r['rsi']:.0f}",
-            "Flags": " ".join(r["flags"]),
+            "Flags": " | ".join(flags_list),
         })
     if not rows:
         st.warning("اس شرط پر کوئی کوائن نہیں۔")
@@ -44,12 +50,35 @@ def render_rs_tab(results, main_signals=None, capital=100.0, fee_pct=0.20, overr
 
         rs_tradeable = [r["symbol"] for r in filtered if r["symbol"] in sig_map]
         if rs_tradeable:
-            st.markdown("#### 🧪 Test RS Candidate in Practice Trading (`source='RS'`)")
+            st.markdown("#### 🧪 Test RS Candidate in Practice Trading")
+            st.info("نوٹ: ایک ہی وقت میں کھولے گئے متعدد ٹریڈز آپس میں جڑے ہوتے ہیں (ایک گرا تو سب گر سکتے ہیں)۔ اس لیے ایک وقت میں زیادہ سے زیادہ 2 کھلے ٹریڈز کی اجازت ہے۔")
+            
             rc1, rc2 = st.columns([3, 1.5])
             pick_rs = rc1.selectbox("Select RS Candidate", rs_tradeable, key="rs_trade_pick")
-            if rc2.button("▶ Start RS Practice Trade", key="rs_trade_btn", use_container_width=True):
-                ok, msg = ps.add_trade(sig_map[pick_rs], capital, fee_pct, override_used, source="RS")
-                (st.success if ok else st.warning)(msg)
+            chosen_sig = sig_map[pick_rs]
+            
+            is_weak_rr = not chosen_sig.get("good_rr", True)
+            is_low_vol = chosen_sig.get("vol_ratio", 1.0) < 1.0
+            
+            allow_risky = True
+            if is_weak_rr or is_low_vol:
+                st.warning(f"⚠️ انتباہ: {pick_rs} کا منافع کا تناسب کمزور (Weak R/R) یا والیم کم ہے۔")
+                allow_risky = st.checkbox("میں خطرہ سمجھتا ہوں، پھر بھی ٹریڈ کھولیں", key="rs_confirm_weak")
+                
+            if rc2.button("▶ Start RS Practice Trade", key="rs_trade_btn", use_container_width=True, disabled=not allow_risky):
+                df_trades = ps.load()
+                open_rs_count = len(df_trades[(df_trades["source"] == "RS") & (df_trades["status"] == "OPEN")])
+                if open_rs_count >= 2:
+                    st.error("پہلے سے 2 پریکٹس ٹریڈ کھلے ہیں۔ نیا کھولنے سے پہلے ان کے مکمل ہونے کا انتظار کریں۔")
+                else:
+                    btc_is_bearish = str(chosen_sig.get("btc_state", "")).upper() == "BEARISH"
+                    ov_tag = "RS-mode" if btc_is_bearish else ("ON" if override_used else "OFF")
+                    
+                    sig_copy = dict(chosen_sig)
+                    sig_copy["override_tag"] = ov_tag
+                    
+                    ok, msg = ps.add_trade(sig_copy, capital, fee_pct, override_used, source="RS")
+                    (st.success if ok else st.warning)(msg)
 
     with st.expander("یہ سکور کیوں؟ (ہر کوائن کی شرطیں)"):
         pick = st.selectbox("Coin", [r["symbol"] for r in results], key="rs_pick")
