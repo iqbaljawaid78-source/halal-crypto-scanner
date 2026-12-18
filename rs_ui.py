@@ -7,7 +7,7 @@ def render_rs_tab(results, main_signals=None, capital=100.0, fee_pct=0.20, overr
     st.subheader("🧭 BTC-Independent Strength")
     st.caption("وہ کوائن جو بٹ کوائن کے کمزور ہونے پر بھی مضبوط ہیں۔ یہ خریداری کا سگنل نہیں، صرف امیدواروں کی فہرست ہے۔")
     if not results:
-        st.info("پہلے پہلے والے ٹیب میں جا کر اسکین چلائیں۔")
+        st.info("پہلے لائیو اسکینر والے ٹیب میں اسکین چلائیں۔")
         return
 
     sig_map = {s["symbol"]: s for s in (main_signals or [])}
@@ -62,7 +62,7 @@ def render_rs_tab(results, main_signals=None, capital=100.0, fee_pct=0.20, overr
             
             allow_risky = True
             if is_weak_rr or is_low_vol:
-                st.warning(f"⚠️ انتباہ: اس کوائن ({pick_rs}) کے منافع کا تناسب کمزور یا والیم کم ہے۔")
+                st.warning("انتباہ: اس کوائن کے منافع کا تناسب کمزور یا والیم کم ہے۔")
                 allow_risky = st.checkbox("میں خطرہ سمجھتا ہوں، پھر بھی ٹریڈ کھولیں", key="rs_confirm_weak")
                 
             if rc2.button("▶ Start RS Practice Trade", key="rs_trade_btn", use_container_width=True, disabled=not allow_risky):
