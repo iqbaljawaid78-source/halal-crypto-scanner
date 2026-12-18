@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from engine import get_active_symbols, check_btc_guard, analyze_coin, audit_signal
 from ui_layout import HALAL_COINS_LIST, apply_theme, render_ticker, render_kpis
 from helpers import fmt_price
+from signal_card import render_signal_view
 
 st.set_page_config(page_title="Shariah Quant Terminal", page_icon="◈", layout="wide")
 apply_theme()
@@ -71,7 +72,7 @@ if losses_today >= 2:
 
 render_kpis(btc_status, target_t1_net, target_t2_net, capital, losses_today)
 st.write("")
-tab_scan, tab_perf = st.tabs(["▣ Live Market Scanner", "▣ Signal Tracker & Win-Rate Audit"])
+tab_scan, tab_sig, tab_perf = st.tabs(["▣ Live Market Scanner", "📋 Signals", "▣ Signal Tracker & Win-Rate Audit"])
 with tab_scan:
     sc1, sc2 = st.columns([3.5, 1])
     search_coin = sc1.text_input("Quick Symbol Lookup", placeholder="Instant single-coin analysis (e.g., ALGO, SUI, NEAR)...", label_visibility="collapsed")
@@ -158,6 +159,9 @@ with tab_scan:
         if auto_scan:
             time.sleep(900)
             st.rerun()
+
+with tab_sig:
+    render_signal_view(st.session_state.last_signals)
 
 with tab_perf:
     st.markdown("#### ▣ Live Signal Audit & Tier Win-Rate")
