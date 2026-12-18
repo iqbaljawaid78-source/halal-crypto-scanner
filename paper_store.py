@@ -8,7 +8,7 @@ FILE = "paper_trades.csv"
 COLS = [
     "id", "symbol", "exchange", "source", "model_version", "opened_at",
     "entry", "sl", "t1", "t2", "exit_target", "est_hours", "est_hours_alt",
-    "score_n", "score_pts", "tier", "btc_state", "override",
+    "score_n", "score_pts", "tier", "btc_state", "override", "vol_ratio",
     "capital", "fee_pct", "status", "closed_at", "exit_price", "hit_hours",
     "pnl_pct", "pnl_usdt", "runup_pct", "drawdown_pct", "time_verdict",
     "t1_status", "t1_pnl_pct", "t1_pnl_usdt", "t1_hit_h", "t1_verdict",
@@ -25,7 +25,12 @@ def load():
             for c in COLS:
                 if c not in df.columns:
                     df[c] = ""
-            return df[COLS]
+            df = df[COLS]
+            df["source"] = df["source"].replace("", "legacy")
+            df["model_version"] = df["model_version"].replace("", "v1-live-candle")
+            df["override"] = df["override"].replace("", "OFF")
+            df["btc_state"] = df["btc_state"].replace("", "UNKNOWN")
+            return df
         except Exception:
             pass
     return pd.DataFrame(columns=COLS)
@@ -36,7 +41,7 @@ def save(df):
 def add_trade(sig, capital, fee_pct, override_used=False, source="main"):
     df = load()
     if ((df["symbol"] == sig["symbol"]) & (df["status"] == "OPEN") & (df["source"] == source)).any():
-        return False, f"{sig['symbol']} ({source}) کا پریکٹس ٹریڈ پہلے سے کھلا ہے۔"
+        return False, f"اس کوائن ({sig['symbol']}) کا پریکٹس ٹریڈ پہلے سے کھلا ہے۔"
     if source == "auto":
         recent = df[(df["symbol"] == sig["symbol"]) & (df["source"] == "auto")]
         for _, r in recent.iterrows():
@@ -45,6 +50,10 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main"):
                     return False, "Duplicate within 4h"
             except Exception:
                 pass
+
+    ov_val = sig.get("override_tag")
+    if not ov_val:
+        ov_val = "ON" if override_used else "OFF"
 
     row = {c: "" for c in COLS}
     row.update({
@@ -59,13 +68,14 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main"):
         "score_n": str(sig["score_n"]), "score_pts": str(sig["score_pts"]),
         "tier": str(sig.get("tier", f"{sig['score_n']}/5")),
         "btc_state": str(sig.get("btc_state", "UNKNOWN")),
-        "override": "ON" if override_used else "OFF",
+        "override": str(ov_val),
+        "vol_ratio": str(sig.get("vol_ratio", "")),
         "capital": str(capital), "fee_pct": str(fee_pct), "status": "OPEN",
     })
     new = pd.DataFrame([row])
     df = new if df.empty else pd.concat([df, new], ignore_index=True)
     save(df)
-    return True, "پریکٹس ٹریڈ شروع ہو گیا (T1 اور T2 دونوں کا آڈٹ خودکار ہوگا)۔"
+    return True, "پریکٹس ٹریڈ شروع ہو گیا ہے۔ دونوں ٹارگٹ کا ریکارڈ خودکار محفوظ ہوگا۔"
 
 def refresh_open_trades(source_filter=None):
     df = load()
