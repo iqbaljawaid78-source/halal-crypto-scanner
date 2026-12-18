@@ -2,23 +2,25 @@ import streamlit as st
 import requests
 import pandas as pd
 import time
-from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from engine import get_active_symbols, check_btc_guard, analyze_coin, audit_signal
+from engine import get_active_symbols, check_btc_guard, analyze_coin
 from ui_layout import HALAL_COINS_LIST, apply_theme, render_ticker, render_kpis
 from helpers import fmt_price
 from signal_card import render_signal_view
 from paper_ui import render_paper_tab
+import paper_store as ps
+import relative_strength as rs
+from rs_ui import render_rs_tab
 
 st.set_page_config(page_title="Shariah Quant Terminal", page_icon="◈", layout="wide")
 apply_theme()
 
 if "authenticated" not in st.session_state:
     st.session_state.authenticated = False
-if "signal_log" not in st.session_state:
-    st.session_state.signal_log = []
 if "last_signals" not in st.session_state:
     st.session_state.last_signals = []
+if "rs_results" not in st.session_state:
+    st.session_state.rs_results = []
 
 if not st.session_state.authenticated:
     c1, c2, c3 = st.columns([1, 1.1, 1])
@@ -68,7 +70,7 @@ with st.sidebar:
     auto_scan = st.checkbox("Auto-Scan (15m Cycle)", value=False)
     losses_today = st.number_input("Daily Stop-Loss Counter", min_value=0, max_value=5, value=0)
 
-btc_safe, btc_status = check_btc_guard(exchange)
+btc_safe, btc_status, btc_1h_df = check_btc_guard(exchange)
 render_ticker(exchange, btc_status, target_t1_net, target_t2_net)
 st.markdown(f"## ◈ Shariah Quant Terminal — `{exchange}`")
 
@@ -78,7 +80,11 @@ if losses_today >= 2:
 
 render_kpis(btc_status, target_t1_net, target_t2_net, capital, losses_today)
 st.write("")
-tab_scan, tab_sig, tab_paper, tab_perf = st.tabs(["▣ Live Market Scanner", "📋 Signals", "🧪 Practice Trading", "▣ Signal Tracker & Win-Rate Audit"])
+tab_scan, tab_sig, tab_rs, tab_paper, tab_perf = st.tabs([
+    "▣ Live Market Scanner", "📋 Signals", "🧭 BTC-Independent Strength",
+    "🧪 Practice Trading", "▣ Signal Tracker & Win-Rate Audit"
+])
+
 with tab_scan:
     sc1, sc2 = st.columns([3.5, 1])
     search_coin = sc1.text_input("Quick Symbol Lookup", placeholder="Instant single-coin analysis (e.g., ALGO, SUI, NEAR)...", label_visibility="collapsed")
@@ -94,7 +100,7 @@ with tab_scan:
                     m2.metric("Stop-Loss (SL)", fmt_price(s_res['sl']), f"-{s_res['sl_pct']:.2f}%", delta_color="inverse")
                     m3.metric("Target 1 (T1)", fmt_price(s_res['tp1']), f"price +{s_res['tp1_pct']:.2f}% | net +{s_res['tp1_net']:.2f}%")
                     m4.metric("Target 2 (T2)", fmt_price(s_res['tp2']), f"price +{s_res['tp2_pct']:.2f}% | net +{s_res['tp2_net']:.2f}%")
-                    st.caption(f"Est. Duration: ~{s_res['est_h']} hrs  |  Protocol: {s_res['note']}")
+                    st.caption(f"Est. Time: ~{s_res['est_h']}h (Alt: ~{s_res['est_hours_alt']}h)  |  Protocol: {s_res['note']}")
             else:
                 st.warning(f"Symbol '{search_coin.upper()}' unavailable on {exchange}.")
 
@@ -121,20 +127,20 @@ with tab_scan:
         if results:
             results.sort(key=lambda x: (x['score'], x['pct'], x['q_vol']), reverse=True)
             st.session_state.last_signals = results
-            st.success(f"Completed: {len(results)} liquid pairs scanned in {round(time.time()-t0, 2)}s")
+
+            # پہلے سے ڈاؤن لوڈ شدہ بند 1h کینڈلز سے Relative Strength اسکین (کوئی اضافی API کال نہیں)
+            if btc_1h_df is not None and len(btc_1h_df) >= 61:
+                btc_closed = btc_1h_df.iloc[:-1][['close', 'vol']].rename(columns={'vol': 'volume'})
+                coin_frames = {r['symbol']: r['h1_closed'] for r in results if 'h1_closed' in r and len(r['h1_closed']) >= 60}
+                st.session_state.rs_results = rs.scan(coin_frames, btc_closed)
+
+            st.success(f"Completed: {len(results)} liquid pairs scanned in {round(time.time()-t0, 2)}s (v2 Closed-Candles)")
 
             top_signals = [r for r in results if r['actionable'] and (btc_safe or override_btc)]
             if top_signals:
                 st.markdown("#### ◈ Actionable OCO Trade Setups")
                 for tp in top_signals:
-                    if not any(x['coin'] == tp['coin'] and abs(x['ts'] - tp['ts']) < 14400 for x in st.session_state.signal_log):
-                        st.session_state.signal_log.append({
-                            "time": datetime.now().strftime("%Y-%m-%d %H:%M"), "opened_at": datetime.now(timezone.utc).isoformat(),
-                            "exch": exchange, "coin": tp['coin'], "tier": tp['tier'], "score": tp['display'],
-                            "entry": tp['entry'], "sl": tp['sl'], "tp1": tp['tp1'], "tp2": tp['tp2'],
-                            "est_hours": tp['est_h'], "fee_pct": total_fee * 100,
-                            "override": not btc_safe, "ts": tp['ts'], "status": "Pending"
-                        })
+                    ps.add_trade(tp, capital, total_fee * 100, override_used=(not btc_safe), source="auto")
                     with st.container(border=True):
                         st.markdown(f"**{tp['display']}**  —  `{tp['cap']}`")
                         c_a, c_b, c_c, c_d = st.columns(4)
@@ -142,7 +148,7 @@ with tab_scan:
                         c_b.metric("SL Trigger", fmt_price(tp['sl']), f"-{tp['sl_pct']:.2f}%", delta_color="inverse")
                         c_c.metric("TP1 (Safe)", fmt_price(tp['tp1']), f"price +{tp['tp1_pct']:.2f}% | net +{tp['tp1_net']:.2f}%")
                         c_d.metric("TP2 (Full)", fmt_price(tp['tp2']), f"price +{tp['tp2_pct']:.2f}% | net +{tp['tp2_net']:.2f}%")
-                        st.caption(f"Est. Time: ~{tp['est_h']} hrs  |  {tp['note']}  |  Auto-logged to Tracker")
+                        st.caption(f"Est. Time: ~{tp['est_h']}h (Alt: ~{tp['est_hours_alt']}h)  |  {tp['note']}  |  Auto-logged (source='auto')")
                     if ntfy_topic and btc_safe:
                         send_ntfy(ntfy_topic, f"Quant Signal: {tp['coin']}", f"{tp['display']} ({exchange})\nEntry: {fmt_price(tp['entry'])}\nSL: {fmt_price(tp['sl'])}\nTP1: {fmt_price(tp['tp1'])}\nTP2: {fmt_price(tp['tp2'])}")
 
@@ -157,7 +163,7 @@ with tab_scan:
                     "Stop-Loss (SL)": f"{fmt_price(r['sl'])} (-{r['sl_pct']:.2f}%)" if allow_row else "—",
                     "Target 1 (T1)": f"{fmt_price(r['tp1'])} (price +{r['tp1_pct']:.2f}% | net +{r['tp1_net']:.2f}%)" if allow_row else "—",
                     "Target 2 (T2)": f"{fmt_price(r['tp2'])} (price +{r['tp2_pct']:.2f}% | net +{r['tp2_net']:.2f}%)" if allow_row else "—",
-                    "Est. Time": f"~{r['est_h']}h",
+                    "Est. Time": f"~{r['est_h']}h (Alt:{r['est_hours_alt']}h)",
                     "Timeframes [RSI(14)]": r['tf'],
                     "Risk Protocol": r['note']
                 })
@@ -172,48 +178,42 @@ with tab_scan:
 with tab_sig:
     render_signal_view(st.session_state.last_signals)
 
+with tab_rs:
+    render_rs_tab(st.session_state.rs_results, st.session_state.last_signals, capital, total_fee * 100, override_btc)
+
 with tab_paper:
     render_paper_tab(st.session_state.last_signals, total_fee * 100, capital, override_btc)
 
-
 with tab_perf:
-    st.markdown("#### ▣ Live Signal Audit & Tier Win-Rate")
-    st.caption("Conservative 5m candle audit (SL wins ties). Override signals are separated so clean win-rates stay accurate.")
-    if st.button("Audit Live Market Results Now", type="primary"):
-        for item in st.session_state.signal_log:
-            status, curr_p = audit_signal(item)
-            item['status'] = status
-            item['current'] = fmt_price(curr_p) if curr_p > 0 else "-"
+    st.markdown("#### ▣ Signal Tracker (Auto-Logged Setups — Dual T1/T2 Audit)")
+    st.caption("Uses the exact same 5m conservative engine as Practice Trading (`source='auto'`, 4h duplicate guard).")
+    if st.button("🔄 Audit Auto-Logged Signals Now", type="primary"):
+        n, errs = ps.refresh_open_trades(source_filter="auto")
+        st.success(f"Audited {n} auto-logged signals.")
+        for e in errs:
+            st.error(e)
 
-    if st.session_state.signal_log:
-        logs = st.session_state.signal_log
-        clean_logs = [x for x in logs if not x.get('override')]
-        wins = sum(1 for x in clean_logs if "Win" in x['status'])
-        losses = sum(1 for x in clean_logs if "Loss" in x['status'])
-        closed = wins + losses
-        win_rate = round((wins / closed) * 100, 1) if closed > 0 else 0.0
-
-        t5 = [x for x in clean_logs if x.get('tier') == "5/5"]
-        t4 = [x for x in clean_logs if x.get('tier') == "4/5"]
-        t5_w = sum(1 for x in t5 if "Win" in x['status'])
-        t4_w = sum(1 for x in t4 if "Win" in x['status'])
+    all_df = ps.load()
+    auto_df = all_df[all_df["source"] == "auto"].copy()
+    if not auto_df.empty:
+        for col in ["t1_pnl_pct", "t2_pnl_pct"]:
+            auto_df[col] = pd.to_numeric(auto_df[col], errors="coerce")
+        clean_auto = auto_df[auto_df["override"] == "OFF"]
+        closed_auto = clean_auto[clean_auto["status"].isin(["TP", "SL", "EXPIRED"])]
+        w1 = closed_auto[closed_auto["t1_pnl_pct"] > 0]
+        w2 = closed_auto[closed_auto["t2_pnl_pct"] > 0]
+        tot_c = len(closed_auto)
 
         p1, p2, p3, p4 = st.columns(4)
-        p1.metric("Clean Signals Logged", len(clean_logs), f"5/5: {len(t5)} | 4/5: {len(t4)}")
-        p2.metric("Clean Wins (TP Hit)", wins, f"5/5: {t5_w} | 4/5: {t4_w}")
-        p3.metric("Clean Losses (SL Hit)", losses)
-        p4.metric("Clean Win-Rate", f"{win_rate}%")
+        p1.metric("Auto Signals (Clean)", len(clean_auto), f"Override: {len(auto_df) - len(clean_auto)}")
+        p2.metric("Closed Clean Signals", tot_c)
+        p3.metric("T1 Clean Win-Rate", f"{round(len(w1)/tot_c*100, 1) if tot_c else 0.0}%")
+        p4.metric("T2 Clean Win-Rate", f"{round(len(w2)/tot_c*100, 1) if tot_c else 0.0}%")
 
-        audit_df = pd.DataFrame([{
-            "Time": x['time'], "Exchange": x['exch'],
-            "Mode": "⚠️ OVERRIDE" if x.get('override') else "✅ CLEAN",
-            "Signal": x['score'], "Entry": fmt_price(x['entry']), "SL": fmt_price(x['sl']),
-            "TP1": fmt_price(x['tp1']), "TP2": fmt_price(x['tp2']),
-            "Current": x.get('current', '-'), "Outcome": x['status']
-        } for x in reversed(logs)])
-        st.dataframe(audit_df, use_container_width=True, hide_index=True)
-        if st.button("Clear Audit Log"):
-            st.session_state.signal_log = []
-            st.rerun()
+        st.dataframe(auto_df[["opened_at", "exchange", "model_version", "override", "symbol", "tier",
+                              "score_pts", "t1_status", "t1_pnl_pct", "t2_status", "t2_pnl_pct",
+                              "est_hours", "est_hours_alt", "t2_hit_h"]],
+                     use_container_width=True, hide_index=True)
     else:
-        st.info("No signals logged yet. Run a scan to start collecting live performance data.")
+        st.info("No auto-logged signals yet. Whenever an actionable 4/5 or 5/5 setup appears during a scan, it will automatically log here.")
+
