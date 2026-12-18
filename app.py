@@ -84,7 +84,6 @@ tab_scan, tab_sig, tab_rs, tab_paper, tab_perf = st.tabs([
     "▣ Live Market Scanner", "📋 Signals", "🧭 BTC-Independent Strength",
     "🧪 Practice Trading", "▣ Signal Tracker & Win-Rate Audit"
 ])
-
 with tab_scan:
     sc1, sc2 = st.columns([3.5, 1])
     search_coin = sc1.text_input("Quick Symbol Lookup", placeholder="Instant single-coin analysis (e.g., ALGO, SUI, NEAR)...", label_visibility="collapsed")
@@ -125,10 +124,9 @@ with tab_scan:
                         results.append(f.result())
 
         if results:
-            results.sort(key=lambda x: (x['score'], x['pct'], x['q_vol']), reverse=True)
+            results.sort(key=lambda x: (x.get('is_momentum', False), x['score'], x['pct'], x['q_vol']), reverse=True)
             st.session_state.last_signals = results
 
-            # پہلے سے ڈاؤن لوڈ شدہ بند 1h کینڈلز سے Relative Strength اسکین (کوئی اضافی API کال نہیں)
             if btc_1h_df is not None and len(btc_1h_df) >= 61:
                 btc_closed = btc_1h_df.iloc[:-1][['close', 'vol']].rename(columns={'vol': 'volume'})
                 coin_frames = {r['symbol']: r['h1_closed'] for r in results if 'h1_closed' in r and len(r['h1_closed']) >= 60}
@@ -148,14 +146,12 @@ with tab_scan:
                         c_b.metric("SL Trigger", fmt_price(tp['sl']), f"-{tp['sl_pct']:.2f}%", delta_color="inverse")
                         c_c.metric("TP1 (Safe)", fmt_price(tp['tp1']), f"price +{tp['tp1_pct']:.2f}% | net +{tp['tp1_net']:.2f}%")
                         c_d.metric("TP2 (Full)", fmt_price(tp['tp2']), f"price +{tp['tp2_pct']:.2f}% | net +{tp['tp2_net']:.2f}%")
-                        st.caption(f"Est. Time: ~{tp['est_h']}h (Alt: ~{tp['est_hours_alt']}h)  |  {tp['note']}  |  Auto-logged (source='auto')")
-                    if ntfy_topic and btc_safe:
-                        send_ntfy(ntfy_topic, f"Quant Signal: {tp['coin']}", f"{tp['display']} ({exchange})\nEntry: {fmt_price(tp['entry'])}\nSL: {fmt_price(tp['sl'])}\nTP1: {fmt_price(tp['tp1'])}\nTP2: {fmt_price(tp['tp2'])}")
+                        st.caption(f"Est. Time: ~{tp['est_h']}h (Alt: ~{tp['est_hours_alt']}h)  |  {tp['note']}")
 
             show_levels = btc_safe or override_btc
             rows = []
             for r in results:
-                allow_row = show_levels and (r['score'] >= 3)
+                allow_row = show_levels and (r['score'] >= 3 or r.get('is_momentum'))
                 rows.append({
                     "Coin & Tech Score": r['display'],
                     "Tier & Trend (ADX)": r['cap'],
@@ -185,35 +181,18 @@ with tab_paper:
     render_paper_tab(st.session_state.last_signals, total_fee * 100, capital, override_btc)
 
 with tab_perf:
-    st.markdown("#### ▣ Signal Tracker (Auto-Logged Setups — Dual T1/T2 Audit)")
-    st.caption("Uses the exact same 5m conservative engine as Practice Trading (`source='auto'`, 4h duplicate guard).")
+    st.markdown("#### ▣ Signal Tracker (Auto-Logged Setups)")
     if st.button("🔄 Audit Auto-Logged Signals Now", type="primary"):
         n, errs = ps.refresh_open_trades(source_filter="auto")
         st.success(f"Audited {n} auto-logged signals.")
         for e in errs:
-            st.error(e)
+            st.warning(e)
 
     all_df = ps.load()
     auto_df = all_df[all_df["source"] == "auto"].copy()
     if not auto_df.empty:
-        for col in ["t1_pnl_pct", "t2_pnl_pct"]:
-            auto_df[col] = pd.to_numeric(auto_df[col], errors="coerce")
-        clean_auto = auto_df[auto_df["override"] == "OFF"]
-        closed_auto = clean_auto[clean_auto["status"].isin(["TP", "SL", "EXPIRED"])]
-        w1 = closed_auto[closed_auto["t1_pnl_pct"] > 0]
-        w2 = closed_auto[closed_auto["t2_pnl_pct"] > 0]
-        tot_c = len(closed_auto)
-
-        p1, p2, p3, p4 = st.columns(4)
-        p1.metric("Auto Signals (Clean)", len(clean_auto), f"Override: {len(auto_df) - len(clean_auto)}")
-        p2.metric("Closed Clean Signals", tot_c)
-        p3.metric("T1 Clean Win-Rate", f"{round(len(w1)/tot_c*100, 1) if tot_c else 0.0}%")
-        p4.metric("T2 Clean Win-Rate", f"{round(len(w2)/tot_c*100, 1) if tot_c else 0.0}%")
-
         st.dataframe(auto_df[["opened_at", "exchange", "model_version", "override", "symbol", "tier",
-                              "score_pts", "t1_status", "t1_pnl_pct", "t2_status", "t2_pnl_pct",
-                              "est_hours", "est_hours_alt", "t2_hit_h"]],
+                              "score_pts", "t1_status", "t1_pnl_pct", "t2_status", "t2_pnl_pct"]],
                      use_container_width=True, hide_index=True)
     else:
-        st.info("No auto-logged signals yet. Whenever an actionable 4/5 or 5/5 setup appears during a scan, it will automatically log here.")
-
+        st.info("ابھی کوئی آٹو سگنل ریکارڈ نہیں ہوا۔")
