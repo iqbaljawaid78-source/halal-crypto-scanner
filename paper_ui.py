@@ -1,9 +1,13 @@
 import streamlit as st
 import pandas as pd
 import paper_store as ps
+from helpers import fmt_price
 
 NUM = ["entry", "sl", "t1", "t2", "est_hours", "score_n", "capital", "exit_price",
        "hit_hours", "pnl_pct", "pnl_usdt", "runup_pct", "drawdown_pct"]
+
+def _fmt_col(s):
+    return s.apply(lambda x: fmt_price(x) if pd.notnull(x) and x > 0 else "—")
 
 def render_paper_tab(signals, fee_pct, capital):
     st.subheader("🧪 Practice Trading")
@@ -31,13 +35,15 @@ def render_paper_tab(signals, fee_pct, capital):
     for c in NUM:
         df[c] = pd.to_numeric(df[c], errors="coerce")
 
-    open_ = df[df["status"] == "OPEN"]
-    closed = df[df["status"].isin(["TP", "SL", "EXPIRED"])]
+    open_ = df[df["status"] == "OPEN"].copy()
+    closed = df[df["status"].isin(["TP", "SL", "EXPIRED"])].copy()
 
     st.markdown("#### ⏳ Open trades")
     if open_.empty:
         st.caption("کوئی کھلا ٹریڈ نہیں۔")
     else:
+        for col in ["entry", "sl", "t1", "t2"]:
+            open_[col] = _fmt_col(open_[col])
         st.dataframe(open_[["symbol", "opened_at", "entry", "sl", "t1", "t2",
                             "exit_target", "est_hours", "pnl_pct", "runup_pct",
                             "drawdown_pct"]].rename(columns={"pnl_pct": "floating_net_%"}),
@@ -75,11 +81,13 @@ def render_paper_tab(signals, fee_pct, capital):
         st.dataframe(by, use_container_width=True)
 
         st.markdown("**تمام مکمل ٹریڈز**")
+        disp_closed = closed.sort_values("closed_at", ascending=False).copy()
+        for col in ["entry", "exit_price"]:
+            disp_closed[col] = _fmt_col(disp_closed[col])
         st.dataframe(
-            closed.sort_values("closed_at", ascending=False)[
-                ["symbol", "score_n", "exit_target", "status", "entry", "exit_price",
-                 "est_hours", "hit_hours", "time_verdict", "pnl_pct", "pnl_usdt",
-                 "runup_pct", "drawdown_pct"]],
+            disp_closed[["symbol", "score_n", "exit_target", "status", "entry", "exit_price",
+                         "est_hours", "hit_hours", "time_verdict", "pnl_pct", "pnl_usdt",
+                         "runup_pct", "drawdown_pct"]],
             use_container_width=True, hide_index=True)
 
     st.markdown("#### 💾 Backup")
