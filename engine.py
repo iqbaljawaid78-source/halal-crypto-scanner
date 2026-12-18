@@ -102,14 +102,16 @@ def check_btc_guard(exch):
 
 def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol=0):
     ranges = {"15m": (55, 65), "30m": (53, 63), "1h": (50, 62), "4h": (48, 60), "1d": (45, 58)}
-    score, tf_details, tf_data = 0, [], {}
+    score, tf_details, tf_ok, tf_data = 0, [], [], {}
     for tf, (low_r, high_r) in ranges.items():
         df = get_klines(coin, tf, exch, 55)
         if df is None or len(df) < 35:
             return None
         price, ema20, ema50, rsi, atr, adx = calc_indicators(df)
         tf_data[tf] = (df, price, ema20, ema50, rsi, atr, adx)
-        if (low_r <= rsi <= high_r) and (price > ema20):
+        ok = bool((low_r <= rsi <= high_r) and (price > ema20))
+        tf_ok.append(ok)
+        if ok:
             score += 1
             tf_details.append(f"{tf}:✅({rsi:.0f})")
         else:
@@ -126,7 +128,6 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     if q_vol == 0:
         q_vol = df_15['qv'].iloc[-96:].sum() if 'qv' in df_15 else (curr_vol * p15 * 96)
 
-    # B4: کم والیم ہونے پر اسکور میں کمی
     low_vol = vol_ratio < 1.0
     if low_vol and score > 0:
         score -= 1
@@ -157,7 +158,6 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     tp1, tp2 = p15 * (1 + t1_net + total_fee), p15 * (1 + t2_net + total_fee)
     est_h = round((tp2 - p15) / atr1h, 1) if atr1h > 0 else 0
 
-    # B3: Risk/Reward چیک (فیس سمیت)
     good_rr = rr_ok(p15, sl, tp1, total_fee * 100)
     actionable = (score >= 4) and (not low_vol) and good_rr
 
@@ -174,21 +174,23 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     else:
         note = f"Vol Ratio: {vol_ratio:.1f}x"
 
+    now_sec = time.time()
     return {
         "coin": coin, "symbol": coin, "exchange": exch, "exch": exch,
         "tier": f"{score}/5", "score": score, "score_n": score, "score_pts": f"{pts:.1f} pts", "pct": pts,
         "q_vol": q_vol, "display": f"{coin} {score}/5 ({pts:.1f} pts)", "cap": combined_status,
         "btc_state": "BULLISH" if btc_safe else "BEARISH", "actionable": actionable, "good_rr": good_rr,
+        "tf_ok": tf_ok, "vol_ratio": round(vol_ratio, 2), "fee_pct": round(total_fee * 100, 3),
         "entry": p15, "sl": sl, "sl_pct": sl_pct,
         "t1": tp1, "tp1": tp1, "tp1_pct": ((tp1-p15)/p15)*100, "tp1_net": t1_net * 100,
         "t2": tp2, "tp2": tp2, "tp2_pct": ((tp2-p15)/p15)*100, "tp2_net": t2_net * 100,
         "est_h": est_h, "est_hours": est_h, "qty": capital/p15,
-        "tf": " | ".join(tf_details), "note": note, "ts": int(time.time() * 1000)
+        "tf": " | ".join(tf_details), "note": note, "ts": now_sec, "ts_ms": int(now_sec * 1000)
     }
 
 def audit_signal(sig):
     try:
-        opened = datetime.fromisoformat(sig['opened_at']) if 'opened_at' in sig else datetime.fromtimestamp(sig['ts'] / 1000, timezone.utc)
+        opened = datetime.fromisoformat(sig['opened_at']) if 'opened_at' in sig else datetime.fromtimestamp(sig['ts'], timezone.utc)
         candles = fetch_candles(sig['coin'], sig['exch'], opened)
         tr_dict = {
             "entry": sig['entry'], "sl": sig['sl'], "t1": sig['tp1'], "t2": sig['tp2'],
