@@ -1,7 +1,25 @@
 import pandas as pd
 import streamlit as st
+from datetime import datetime, timezone, timedelta
 from helpers import fmt_price
+from paper_engine import _kline_req
 import paper_store as ps
+
+def _is_liquid_3h(symbol, exchange, h1_df=None):
+    now = datetime.now(timezone.utc)
+    if h1_df is not None and len(h1_df) >= 3:
+        if (now - h1_df.index[-1]) > timedelta(hours=3):
+            return False
+    try:
+        _, code, c5 = _kline_req(symbol, exchange, "5m", None, 40)
+        if code != 200 or len(c5) < 30:
+            return False
+        recent_5m = [c for c in c5 if (now - c["t"]) <= timedelta(hours=3)]
+        if len(recent_5m) < 30:
+            return False
+        return True
+    except Exception:
+        return False
 
 def render_rs_tab(results, main_signals=None, capital=100.0, fee_pct=0.20, override_used=False):
     st.subheader("🧭 BTC-Independent Strength")
@@ -19,17 +37,25 @@ def render_rs_tab(results, main_signals=None, capital=100.0, fee_pct=0.20, overr
 
     rows = []
     filtered = []
+    illiquid_coins = []
+
     for r in results:
         if r["score"] < min_s or (hide and r["flags"]):
             continue
+        sig = sig_map.get(r["symbol"])
+        exch = sig["exchange"] if sig else "Binance"
+        h1_df = sig.get("h1_closed") if sig else None
+
+        if not _is_liquid_3h(r["symbol"], exch, h1_df):
+            illiquid_coins.append(r["symbol"])
+            continue
+
         filtered.append(r)
         ms = main_scores.get(r["symbol"])
-        sig = sig_map.get(r["symbol"])
-        
         flags_list = list(r["flags"])
         if sig and not sig.get("good_rr", True):
             flags_list.append("weak R/R")
-            
+
         rows.append({
             "Coin": r["symbol"],
             "Strength": f"{r['score']}/5",
@@ -43,6 +69,7 @@ def render_rs_tab(results, main_signals=None, capital=100.0, fee_pct=0.20, overr
             "RSI": f"{r['rsi']:.0f}",
             "Flags": " | ".join(flags_list),
         })
+
     if not rows:
         st.warning("اس شرط پر کوئی کوائن موجود نہیں۔")
     else:
@@ -52,19 +79,20 @@ def render_rs_tab(results, main_signals=None, capital=100.0, fee_pct=0.20, overr
         if rs_tradeable:
             st.markdown("#### 🧪 Test RS Candidate in Practice Trading")
             st.info("نوٹ: ایک ہی وقت میں کھولے گئے متعدد ٹریڈز آپس میں جڑے ہوتے ہیں اور ایک کے گرنے سے باقی بھی گر سکتے ہیں۔ اس لیے ایک وقت میں زیادہ سے زیادہ دو کھلے ٹریڈز کی اجازت ہے۔")
-            
+
             rc1, rc2 = st.columns([3, 1.5])
             pick_rs = rc1.selectbox("Select RS Candidate", rs_tradeable, key="rs_trade_pick")
             chosen_sig = sig_map[pick_rs]
-            
+
             is_weak_rr = not chosen_sig.get("good_rr", True)
             is_low_vol = chosen_sig.get("vol_ratio", 1.0) < 1.0
-            
+
             allow_risky = True
             if is_weak_rr or is_low_vol:
-                st.warning("انتباہ: اس کوائن کے منافع کا تناسب کمزور یا والیم کم ہے۔")
+                st.markdown(f"**{pick_rs}**")
+                st.warning("اس کوائن کے منافع کا تناسب کمزور یا والیم کم ہے۔")
                 allow_risky = st.checkbox("میں خطرہ سمجھتا ہوں، پھر بھی ٹریڈ کھولیں", key="rs_confirm_weak")
-                
+
             if rc2.button("▶ Start RS Practice Trade", key="rs_trade_btn", use_container_width=True, disabled=not allow_risky):
                 df_trades = ps.load()
                 open_rs_count = len(df_trades[(df_trades["source"] == "RS") & (df_trades["status"] == "OPEN")])
@@ -73,12 +101,16 @@ def render_rs_tab(results, main_signals=None, capital=100.0, fee_pct=0.20, overr
                 else:
                     btc_is_bearish = str(chosen_sig.get("btc_state", "")).upper() == "BEARISH"
                     ov_tag = "RS-mode" if btc_is_bearish else ("ON" if override_used else "OFF")
-                    
+
                     sig_copy = dict(chosen_sig)
                     sig_copy["override_tag"] = ov_tag
-                    
+
                     ok, msg = ps.add_trade(sig_copy, capital, fee_pct, override_used, source="RS")
                     (st.success if ok else st.warning)(msg)
+
+    if illiquid_coins:
+        st.caption("illiquid (پچھلے تین گھنٹوں میں نامکمل کینڈلز کی وجہ سے نکالے گئے کوائن):")
+        st.write(", ".join(illiquid_coins))
 
     with st.expander("یہ سکور کیوں آیا ہے؟"):
         pick = st.selectbox("Coin", [r["symbol"] for r in results], key="rs_pick")
