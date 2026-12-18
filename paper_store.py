@@ -9,6 +9,7 @@ COLS = [
     "id", "symbol", "exchange", "source", "model_version", "opened_at",
     "entry", "sl", "t1", "t2", "exit_target", "est_hours", "est_hours_alt",
     "score_n", "score_pts", "tier", "btc_state", "override", "vol_ratio",
+    "candles_used", "last_candle_time",
     "capital", "fee_pct", "status", "closed_at", "exit_price", "hit_hours",
     "pnl_pct", "pnl_usdt", "runup_pct", "drawdown_pct", "time_verdict",
     "t1_status", "t1_pnl_pct", "t1_pnl_usdt", "t1_hit_h", "t1_verdict",
@@ -18,30 +19,47 @@ COLS = [
 def now_utc():
     return datetime.now(timezone.utc)
 
+def normalize_df(df):
+    for c in COLS:
+        if c not in df.columns:
+            df[c] = ""
+    df = df[COLS].copy()
+    df["source"] = df["source"].replace("", "legacy")
+    df["model_version"] = df["model_version"].replace("", "v1-live-candle")
+    df["override"] = df["override"].replace("", "OFF")
+    df["btc_state"] = df["btc_state"].replace("", "UNKNOWN")
+    # پرانے سنگل ٹارگٹ ریکارڈز کو نئے T1/T2 کالمز میں محفوظ رکھیں
+    for i, r in df.iterrows():
+        if r["t1_status"] == "" and r["status"] in ("TP", "SL", "EXPIRED"):
+            df.at[i, "t1_status"] = r["status"]
+            df.at[i, "t1_pnl_pct"] = r["pnl_pct"]
+            df.at[i, "t1_pnl_usdt"] = r["pnl_usdt"]
+            df.at[i, "t1_hit_h"] = r["hit_hours"]
+            df.at[i, "t1_verdict"] = r["time_verdict"]
+            df.at[i, "t2_status"] = r["status"]
+            df.at[i, "t2_pnl_pct"] = r["pnl_pct"]
+            df.at[i, "t2_pnl_usdt"] = r["pnl_usdt"]
+            df.at[i, "t2_hit_h"] = r["hit_hours"]
+            df.at[i, "t2_verdict"] = r["time_verdict"]
+    return df
+
 def load():
     if os.path.exists(FILE):
         try:
             df = pd.read_csv(FILE, dtype=str, keep_default_na=False)
-            for c in COLS:
-                if c not in df.columns:
-                    df[c] = ""
-            df = df[COLS]
-            df["source"] = df["source"].replace("", "legacy")
-            df["model_version"] = df["model_version"].replace("", "v1-live-candle")
-            df["override"] = df["override"].replace("", "OFF")
-            df["btc_state"] = df["btc_state"].replace("", "UNKNOWN")
-            return df
+            return normalize_df(df)
         except Exception:
             pass
     return pd.DataFrame(columns=COLS)
 
 def save(df):
+    df = normalize_df(df)
     df.to_csv(FILE, index=False)
 
 def add_trade(sig, capital, fee_pct, override_used=False, source="main"):
     df = load()
     if ((df["symbol"] == sig["symbol"]) & (df["status"] == "OPEN") & (df["source"] == source)).any():
-        return False, f"اس کوائن ({sig['symbol']}) کا پریکٹس ٹریڈ پہلے سے کھلا ہے۔"
+        return False, "اس کوائن کا پریکٹس ٹریڈ پہلے سے کھلا ہے۔"
     if source == "auto":
         recent = df[(df["symbol"] == sig["symbol"]) & (df["source"] == "auto")]
         for _, r in recent.iterrows():
@@ -70,12 +88,13 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main"):
         "btc_state": str(sig.get("btc_state", "UNKNOWN")),
         "override": str(ov_val),
         "vol_ratio": str(sig.get("vol_ratio", "")),
+        "candles_used": "0", "last_candle_time": "",
         "capital": str(capital), "fee_pct": str(fee_pct), "status": "OPEN",
     })
     new = pd.DataFrame([row])
     df = new if df.empty else pd.concat([df, new], ignore_index=True)
     save(df)
-    return True, "پریکٹس ٹریڈ شروع ہو گیا ہے۔ دونوں ٹارگٹ کا ریکارڈ خودکار محفوظ ہوگا۔"
+    return True, "پریکٹس ٹریڈ شروع ہو گیا ہے۔"
 
 def refresh_open_trades(source_filter=None):
     df = load()
@@ -86,6 +105,8 @@ def refresh_open_trades(source_filter=None):
             opened = datetime.fromisoformat(r["opened_at"])
             candles = fetch_candles(r["symbol"], r["exchange"], opened)
             res = evaluate(r.to_dict(), candles, now_utc())
+            if res.get("candles_used", 0) == 0:
+                errors.append(f"{r['symbol']}: ابھی تک کوئی نئی کینڈل موصول نہیں ہوئی۔")
             for k, v in res.items():
                 df.at[i, k] = str(v) if v != "" else ""
             done += 1
