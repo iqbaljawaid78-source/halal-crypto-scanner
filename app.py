@@ -173,7 +173,8 @@ with tab_sig:
     render_signal_view(st.session_state.last_signals)
 
 with tab_paper:
-    render_paper_tab(st.session_state.last_signals, total_fee * 100, capital)
+    render_paper_tab(st.session_state.last_signals, total_fee * 100, capital, override_btc)
+
 
 with tab_perf:
     st.markdown("#### ▣ Live Signal Audit & Tier Win-Rate")
