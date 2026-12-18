@@ -39,11 +39,16 @@ def fetch_candles(symbol, exchange, start_dt):
 def _sim_single(entry, sl, tp, fee, cap, est_h, opened, deadline, candles, now, slip_pct):
     hi = lo = last = entry
     status, exit_p, end_t = "OPEN", None, None
+    used_count = 0
+    last_c_time = ""
+
     for c in candles:
         if c["t"] < opened:
             continue
         if c["t"] >= deadline:
             break
+        used_count += 1
+        last_c_time = c["t"].strftime("%H:%M UTC")
         hi, lo, last = max(hi, c["h"]), min(lo, c["l"]), c["c"]
         if c["l"] <= sl:
             status, exit_p, end_t = "SL", sl * (1 - slip_pct / 100), c["t"] + STEP
@@ -70,12 +75,15 @@ def _sim_single(entry, sl, tp, fee, cap, est_h, opened, deadline, candles, now, 
         "pnl_pct": round(net, 3), "pnl_usdt": round(cap * net / 100, 3),
         "runup_pct": round((hi / entry - 1) * 100, 3),
         "drawdown_pct": round((lo / entry - 1) * 100, 3),
-        "time_verdict": verdict
+        "time_verdict": verdict,
+        "candles_used": used_count,
+        "last_candle_time": last_c_time
     }
 
 def evaluate(tr, candles, now, expiry_mult=3.0, min_hold_h=4.0, slip_pct=0.05):
     entry, sl = float(tr["entry"]), float(tr["sl"])
-    t1, t2 = float(tr["t1"]), float(tr["t2"])
+    t1 = float(tr["t1"])
+    t2 = float(tr["t2"]) if tr.get("t2") else t1
     fee, cap = float(tr["fee_pct"]), float(tr["capital"])
     est_h = float(tr["est_hours"] or 2)
     opened = datetime.fromisoformat(tr["opened_at"])
@@ -95,8 +103,11 @@ def evaluate(tr, candles, now, expiry_mult=3.0, min_hold_h=4.0, slip_pct=0.05):
         "runup_pct": r2["runup_pct"],
         "drawdown_pct": r2["drawdown_pct"],
         "time_verdict": r2["time_verdict"],
+        "candles_used": r2["candles_used"],
+        "last_candle_time": r2["last_candle_time"],
         "t1_status": r1["status"], "t1_pnl_pct": r1["pnl_pct"],
         "t1_pnl_usdt": r1["pnl_usdt"], "t1_hit_h": r1["hit_hours"], "t1_verdict": r1["time_verdict"],
         "t2_status": r2["status"], "t2_pnl_pct": r2["pnl_pct"],
         "t2_pnl_usdt": r2["pnl_usdt"], "t2_hit_h": r2["hit_hours"], "t2_verdict": r2["time_verdict"],
     }
+
