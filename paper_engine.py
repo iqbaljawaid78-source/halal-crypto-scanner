@@ -36,14 +36,7 @@ def fetch_candles(symbol, exchange, start_dt):
     out.sort(key=lambda x: x["t"])
     return out
 
-def evaluate(tr, candles, now, expiry_mult=3.0, min_hold_h=4.0, slip_pct=0.05):
-    entry, sl = float(tr["entry"]), float(tr["sl"])
-    tp = float(tr["t1"] if tr["exit_target"] == "T1" else tr["t2"])
-    fee, cap = float(tr["fee_pct"]), float(tr["capital"])
-    est_h = float(tr["est_hours"] or 2)
-    opened = datetime.fromisoformat(tr["opened_at"])
-    deadline = opened + timedelta(hours=max(est_h * expiry_mult, min_hold_h))
-
+def _sim_single(entry, sl, tp, fee, cap, est_h, opened, deadline, candles, now, slip_pct):
     hi = lo = last = entry
     status, exit_p, end_t = "OPEN", None, None
     for c in candles:
@@ -68,17 +61,42 @@ def evaluate(tr, candles, now, expiry_mult=3.0, min_hold_h=4.0, slip_pct=0.05):
         hit_h = round((end_t - opened).total_seconds() / 3600, 2)
         if status in ("TP", "SL"):
             ratio = hit_h / est_h if est_h > 0 else 1.0
-            verdict = (f"{ratio:.1f}x ✅ within estimate" if ratio <= 1 else
+            verdict = (f"{ratio:.1f}x ✅ within" if ratio <= 1 else
                        f"{ratio:.1f}x ⚠️ late" if ratio <= 2 else
                        f"{ratio:.1f}x 🐢 very late")
     return {
-        "status": status,
-        "closed_at": end_t.isoformat() if end_t else "",
-        "exit_price": px,
-        "hit_hours": hit_h,
-        "pnl_pct": round(net, 3),
-        "pnl_usdt": round(cap * net / 100, 3),
+        "status": status, "closed_at": end_t.isoformat() if end_t else "",
+        "exit_price": px, "hit_hours": hit_h,
+        "pnl_pct": round(net, 3), "pnl_usdt": round(cap * net / 100, 3),
         "runup_pct": round((hi / entry - 1) * 100, 3),
         "drawdown_pct": round((lo / entry - 1) * 100, 3),
-        "time_verdict": verdict,
+        "time_verdict": verdict
+    }
+
+def evaluate(tr, candles, now, expiry_mult=3.0, min_hold_h=4.0, slip_pct=0.05):
+    entry, sl = float(tr["entry"]), float(tr["sl"])
+    t1, t2 = float(tr["t1"]), float(tr["t2"])
+    fee, cap = float(tr["fee_pct"]), float(tr["capital"])
+    est_h = float(tr["est_hours"] or 2)
+    opened = datetime.fromisoformat(tr["opened_at"])
+    deadline = opened + timedelta(hours=max(est_h * expiry_mult, min_hold_h))
+
+    r1 = _sim_single(entry, sl, t1, fee, cap, est_h * 0.7, opened, deadline, candles, now, slip_pct)
+    r2 = _sim_single(entry, sl, t2, fee, cap, est_h, opened, deadline, candles, now, slip_pct)
+
+    overall_status = "OPEN" if (r1["status"] == "OPEN" or r2["status"] == "OPEN") else r2["status"]
+    return {
+        "status": overall_status,
+        "closed_at": r2["closed_at"] or r1["closed_at"],
+        "exit_price": r2["exit_price"],
+        "hit_hours": r2["hit_hours"],
+        "pnl_pct": r2["pnl_pct"],
+        "pnl_usdt": r2["pnl_usdt"],
+        "runup_pct": r2["runup_pct"],
+        "drawdown_pct": r2["drawdown_pct"],
+        "time_verdict": r2["time_verdict"],
+        "t1_status": r1["status"], "t1_pnl_pct": r1["pnl_pct"],
+        "t1_pnl_usdt": r1["pnl_usdt"], "t1_hit_h": r1["hit_hours"], "t1_verdict": r1["time_verdict"],
+        "t2_status": r2["status"], "t2_pnl_pct": r2["pnl_pct"],
+        "t2_pnl_usdt": r2["pnl_usdt"], "t2_hit_h": r2["hit_hours"], "t2_verdict": r2["time_verdict"],
     }
