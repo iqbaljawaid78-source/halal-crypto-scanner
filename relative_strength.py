@@ -1,11 +1,13 @@
 import numpy as np
 import pandas as pd
 
+# ابتدائی اندازے ہیں، آڈٹ کے بعد ٹیون ہوں گے
 RS24_MIN = 2.0
 RS6_MIN = 0.5
 CAPTURE_MAX = 0.3
 RSI_HOT = 72
 GAIN24_HOT = 20.0
+VOL_SPIKE = 5.0
 
 def _ema(s, n):
     return s.ewm(span=n, adjust=False).mean()
@@ -20,11 +22,19 @@ def _ret(s, h):
     return (s.iloc[-1] / s.iloc[-1 - h] - 1) * 100
 
 def analyze(coin, btc):
-    d = pd.concat({"c": coin["close"], "b": btc["close"], "v": coin["volume"]},
-                  axis=1, join="inner").dropna()
-    if len(d) < 60:
+    """coin, btc: 1h DataFrames (closed candles only), index = candle open time."""
+    if btc is None or len(btc) < 60 or coin is None or len(coin) < 20:
         return None
-    c, b, v = d["c"], d["b"], d["v"]
+    b = btc["close"].dropna()
+    if len(b) < 60:
+        return None
+
+    # کوائن کو BTC کے exact گھنٹہ وار ٹائم انڈیکس پر الائن کریں تاکہ غائب کینڈلز سے 24h وقت نہ بدلے
+    c = coin["close"].reindex(b.index).ffill()
+    v = coin["volume"].reindex(b.index).fillna(0.0)
+    if c.isna().sum() > len(b) * 0.25:
+        return None
+    c = c.bfill()
 
     rs24 = _ret(c, 24) - _ret(b, 24)
     rs6 = _ret(c, 6) - _ret(b, 6)
@@ -52,14 +62,19 @@ def analyze(coin, btc):
         flags.append("overheated")
     if vol_ratio < 1.0:
         flags.append("low volume")
+    if vol_ratio > VOL_SPIKE:
+        flags.append("volume spike")
 
-    return {"score": sum(checks.values()), "checks": checks,
-            "price": float(c.iloc[-1]), "ret24": float(gain24),
-            "btc24": float(_ret(b, 24)), "rs24": float(rs24), "rs6": float(rs6),
-            "capture": None if np.isnan(capture) else float(capture),
-            "rsi": rsi, "vol_ratio": float(vol_ratio), "flags": flags}
+    return {
+        "score": sum(checks.values()), "checks": checks,
+        "price": float(c.iloc[-1]), "ret24": float(gain24),
+        "btc24": float(_ret(b, 24)), "rs24": float(rs24), "rs6": float(rs6),
+        "capture": None if np.isnan(capture) else float(capture),
+        "rsi": rsi, "vol_ratio": float(vol_ratio), "flags": flags
+    }
 
 def scan(coin_frames, btc):
+    """coin_frames: {'ALGO': df, ...}"""
     out = []
     for sym, df in coin_frames.items():
         try:
