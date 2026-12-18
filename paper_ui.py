@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 import paper_store as ps
+from paper_engine import diagnose_symbol
 from helpers import fmt_price
 from trade_style import LEGEND, style_trades
 from audit_view import render_audit, _local
@@ -74,6 +75,26 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
             "drawdown_%": lambda x: f"{x:+.2f}%" if pd.notnull(x) else "—",
         })
         st.dataframe(sty_o, use_container_width=True, hide_index=True)
+
+        # صفر کینڈل والے کوائنز کی تشخیص کا ٹول
+        zero_rows = open_[no_data_mask]
+        if not zero_rows.empty:
+            with st.expander("📡 صفر کینڈل والے کوائنز کی جانچ کریں"):
+                if st.button("Check Candle API Now", key="diag_btn"):
+                    diag_list = []
+                    for _, zr in zero_rows.iterrows():
+                        d_info = diagnose_symbol(zr["symbol"], zr["exchange"])
+                        for iv in ["5m", "1h"]:
+                            diag_list.append({
+                                "Coin": zr["symbol"],
+                                "Exchange": zr["exchange"],
+                                "Timeframe": iv,
+                                "HTTP Status": d_info[iv]["status"],
+                                "Candles Returned": d_info[iv]["count"],
+                                "Last Candle": d_info[iv]["last_time"],
+                                "Request URL": d_info[iv]["url"]
+                            })
+                    st.dataframe(pd.DataFrame(diag_list), use_container_width=True, hide_index=True)
 
     st.markdown("#### 📊 Audit")
     render_audit(closed)
