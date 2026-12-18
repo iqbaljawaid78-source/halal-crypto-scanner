@@ -4,37 +4,47 @@ from datetime import datetime, timedelta, timezone
 UA = {"User-Agent": "Mozilla/5.0"}
 STEP = timedelta(minutes=5)
 
-def fetch_candles(symbol, exchange, start_dt):
+def _kline_req(symbol, exchange, interval, start_ms=None, limit=1000):
     ex = exchange.lower()
-    out = []
     if "kucoin" in ex:
+        m = {"5m": "5min", "1h": "1hour"}
         url = "https://api." + "kucoin.com" + "/api/v1/market/candles"
-        r = requests.get(
-            url,
-            params={"type": "5min", "symbol": f"{symbol}-USDT",
-                    "startAt": int(start_dt.timestamp()),
-                    "endAt": int(datetime.now(timezone.utc).timestamp())},
-            headers=UA, timeout=10)
-        r.raise_for_status()
-        for k in r.json().get("data", []):
-            out.append({"t": datetime.fromtimestamp(int(k[0]), timezone.utc),
-                        "o": float(k[1]), "c": float(k[2]),
-                        "h": float(k[3]), "l": float(k[4])})
+        params = {"type": m.get(interval, "5min"), "symbol": f"{symbol}-USDT"}
+        if start_ms:
+            params["startAt"] = int(start_ms / 1000)
+            params["endAt"] = int(datetime.now(timezone.utc).timestamp())
+        r = requests.get(url, params=params, headers=UA, timeout=10)
+        raw = r.json().get("data", []) if r.status_code == 200 else []
+        out = [{"t": datetime.fromtimestamp(int(k[0]), timezone.utc),
+                "o": float(k[1]), "c": float(k[2]), "h": float(k[3]), "l": float(k[4])} for k in raw]
     else:
-        base = ("https://api." + "mexc.com" + "/api/v3/klines" if "mexc" in ex
-                else "https://data-api." + "binance.vision" + "/api/v3/klines")
-        r = requests.get(
-            base,
-            params={"symbol": f"{symbol}USDT", "interval": "5m",
-                    "startTime": int(start_dt.timestamp() * 1000), "limit": 1000},
-            headers=UA, timeout=10)
-        r.raise_for_status()
-        for k in r.json():
-            out.append({"t": datetime.fromtimestamp(k[0] / 1000, timezone.utc),
-                        "o": float(k[1]), "h": float(k[2]),
-                        "l": float(k[3]), "c": float(k[4])})
+        m = {"5m": "5m", "1h": "60m" if "mexc" in ex else "1h"}
+        url = ("https://api." + "mexc.com" + "/api/v3/klines" if "mexc" in ex
+               else "https://data-api." + "binance.vision" + "/api/v3/klines")
+        params = {"symbol": f"{symbol}USDT", "interval": m.get(interval, interval), "limit": limit}
+        if start_ms:
+            params["startTime"] = int(start_ms)
+        r = requests.get(url, params=params, headers=UA, timeout=10)
+        raw = r.json() if (r.status_code == 200 and isinstance(r.json(), list)) else []
+        out = [{"t": datetime.fromtimestamp(k[0] / 1000, timezone.utc),
+                "o": float(k[1]), "h": float(k[2]), "l": float(k[3]), "c": float(k[4])} for k in raw]
     out.sort(key=lambda x: x["t"])
+    return r.url, r.status_code, out
+
+def fetch_candles(symbol, exchange, start_dt):
+    _, _, out = _kline_req(symbol, exchange, "5m", int(start_dt.timestamp() * 1000), 1000)
     return out
+
+def diagnose_symbol(symbol, exchange):
+    res = {}
+    for iv, lim in [("5m", 20), ("1h", 5)]:
+        try:
+            url, code, out = _kline_req(symbol, exchange, iv, None, lim)
+            last_t = out[-1]["t"].strftime("%Y-%m-%d %H:%M UTC") if out else "None"
+            res[iv] = {"url": url, "status": code, "count": len(out), "last_time": last_t}
+        except Exception as e:
+            res[iv] = {"url": "Error", "status": str(e), "count": 0, "last_time": "None"}
+    return res
 
 def _sim_single(entry, sl, tp, fee, cap, est_h, opened, deadline, candles, now, slip_pct):
     hi = lo = last = entry
@@ -56,7 +66,17 @@ def _sim_single(entry, sl, tp, fee, cap, est_h, opened, deadline, candles, now, 
         if c["h"] >= tp:
             status, exit_p, end_t = "TP", tp, c["t"] + STEP
             break
+
     if status == "OPEN" and now >= deadline:
+        if used_count == 0:
+            return {
+                "status": "NO_DATA", "closed_at": deadline.isoformat(),
+                "exit_price": "", "hit_hours": "",
+                "pnl_pct": "", "pnl_usdt": "",
+                "runup_pct": "", "drawdown_pct": "",
+                "time_verdict": "No Data",
+                "candles_used": 0, "last_candle_time": ""
+            }
         status, exit_p, end_t = "EXPIRED", last, deadline
 
     px = exit_p if exit_p is not None else last
@@ -110,4 +130,3 @@ def evaluate(tr, candles, now, expiry_mult=3.0, min_hold_h=4.0, slip_pct=0.05):
         "t2_status": r2["status"], "t2_pnl_pct": r2["pnl_pct"],
         "t2_pnl_usdt": r2["pnl_usdt"], "t2_hit_h": r2["hit_hours"], "t2_verdict": r2["time_verdict"],
     }
-
