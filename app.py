@@ -6,6 +6,7 @@ from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from engine import get_active_symbols, check_btc_guard, analyze_coin, audit_signal
 from ui_layout import HALAL_COINS_LIST, apply_theme, render_ticker, render_kpis
+from helpers import fmt_price
 
 st.set_page_config(page_title="Shariah Quant Terminal", page_icon="◈", layout="wide")
 apply_theme()
@@ -14,6 +15,8 @@ if "authenticated" not in st.session_state:
     st.session_state.authenticated = False
 if "signal_log" not in st.session_state:
     st.session_state.signal_log = []
+if "last_signals" not in st.session_state:
+    st.session_state.last_signals = []
 
 if not st.session_state.authenticated:
     c1, c2, c3 = st.columns([1, 1.1, 1])
@@ -30,15 +33,6 @@ if not st.session_state.authenticated:
                 else:
                     st.error("Invalid credentials.")
     st.stop()
-
-def fmt_p(p: float) -> str:
-    if p >= 1:
-        return f"${p:,.4f}"
-    if p >= 0.01:
-        return f"${p:.5f}"
-    if p >= 0.0001:
-        return f"${p:.6f}"
-    return f"${p:.8f}"
 
 def send_ntfy(topic, title, message):
     if topic.strip():
@@ -89,10 +83,10 @@ with tab_scan:
                     st.markdown(f"#### {s_res['display']} — {s_res['cap']}")
                     st.caption(f"Timeframes [RSI(14)]: {s_res['tf']}")
                     m1, m2, m3, m4 = st.columns(4)
-                    m1.metric("Buy Entry", fmt_p(s_res['entry']), f"{s_res['qty']:.2f} units")
-                    m2.metric("Stop-Loss (SL)", fmt_p(s_res['sl']), f"-{s_res['sl_pct']:.2f}%", delta_color="inverse")
-                    m3.metric("Target 1 (T1)", fmt_p(s_res['tp1']), f"+{s_res['tp1_pct']:.2f}%")
-                    m4.metric("Target 2 (T2)", fmt_p(s_res['tp2']), f"+{s_res['tp2_pct']:.2f}%")
+                    m1.metric("Buy Entry", fmt_price(s_res['entry']), f"{s_res['qty']:.2f} units")
+                    m2.metric("Stop-Loss (SL)", fmt_price(s_res['sl']), f"-{s_res['sl_pct']:.2f}%", delta_color="inverse")
+                    m3.metric("Target 1 (T1)", fmt_price(s_res['tp1']), f"+{s_res['tp1_pct']:.2f}%")
+                    m4.metric("Target 2 (T2)", fmt_price(s_res['tp2']), f"+{s_res['tp2_pct']:.2f}%")
                     st.caption(f"Est. Duration: ~{s_res['est_h']} hrs  |  Protocol: {s_res['note']}")
             else:
                 st.warning(f"Symbol '{search_coin.upper()}' unavailable on {exchange}.")
@@ -119,6 +113,7 @@ with tab_scan:
 
         if results:
             results.sort(key=lambda x: (x['score'], x['pct'], x['q_vol']), reverse=True)
+            st.session_state.last_signals = results
             st.success(f"Completed: {len(results)} liquid pairs scanned in {round(time.time()-t0, 2)}s")
 
             top_signals = [r for r in results if r['score'] >= 4 and (btc_safe or override_btc)]
@@ -128,19 +123,19 @@ with tab_scan:
                     if not any(x['coin'] == tp['coin'] and abs(x['ts'] - tp['ts']) < 3600000 for x in st.session_state.signal_log):
                         st.session_state.signal_log.append({
                             "time": datetime.now().strftime("%Y-%m-%d %H:%M"), "exch": exchange, "coin": tp['coin'],
-                                                        "tier": tp.get('tier', f"{tp['score']}/5"), "score": tp['display'], "entry": tp['entry'], "sl": tp['sl'],
+                            "tier": tp.get('tier', f"{tp['score']}/5"), "score": tp['display'], "entry": tp['entry'], "sl": tp['sl'],
                             "tp1": tp['tp1'], "tp2": tp['tp2'], "ts": tp['ts'], "status": "Pending"
                         })
                     with st.container(border=True):
                         st.markdown(f"**{tp['display']}**  —  `{tp['cap']}`")
                         c_a, c_b, c_c, c_d = st.columns(4)
-                        c_a.metric("Buy Entry", fmt_p(tp['entry']), f"{tp['qty']:.2f} units")
-                        c_b.metric("SL Trigger", fmt_p(tp['sl']), f"-{tp['sl_pct']:.2f}%", delta_color="inverse")
-                        c_c.metric("TP1 (Safe)", fmt_p(tp['tp1']), f"+{tp['tp1_pct']:.2f}%")
-                        c_d.metric("TP2 (Full)", fmt_p(tp['tp2']), f"+{tp['tp2_pct']:.2f}%")
+                        c_a.metric("Buy Entry", fmt_price(tp['entry']), f"{tp['qty']:.2f} units")
+                        c_b.metric("SL Trigger", fmt_price(tp['sl']), f"-{tp['sl_pct']:.2f}%", delta_color="inverse")
+                        c_c.metric("TP1 (Safe)", fmt_price(tp['tp1']), f"+{tp['tp1_pct']:.2f}%")
+                        c_d.metric("TP2 (Full)", fmt_price(tp['tp2']), f"+{tp['tp2_pct']:.2f}%")
                         st.caption(f"Est. Time: ~{tp['est_h']} hrs  |  {tp['note']}  |  Auto-logged to Tracker")
                     if ntfy_topic and btc_safe:
-                        send_ntfy(ntfy_topic, f"Quant Signal: {tp['coin']}", f"{tp['display']} ({exchange})\nEntry: {fmt_p(tp['entry'])}\nSL: {fmt_p(tp['sl'])}\nTP1: {fmt_p(tp['tp1'])}\nTP2: {fmt_p(tp['tp2'])}")
+                        send_ntfy(ntfy_topic, f"Quant Signal: {tp['coin']}", f"{tp['display']} ({exchange})\nEntry: {fmt_price(tp['entry'])}\nSL: {fmt_price(tp['sl'])}\nTP1: {fmt_price(tp['tp1'])}\nTP2: {fmt_price(tp['tp2'])}")
 
             show_levels = btc_safe or override_btc
             rows = []
@@ -148,10 +143,10 @@ with tab_scan:
                 rows.append({
                     "Coin & Tech Score": r['display'],
                     "Tier & Trend (ADX)": r['cap'],
-                    "Buy Entry": fmt_p(r['entry']) if show_levels else "🔒 BTC Bearish",
-                    "Stop-Loss (SL)": f"{fmt_p(r['sl'])} (-{r['sl_pct']:.2f}%)" if show_levels else "—",
-                    "Target 1 (T1)": f"{fmt_p(r['tp1'])} (+{r['tp1_pct']:.2f}%)" if show_levels else "—",
-                    "Target 2 (T2)": f"{fmt_p(r['tp2'])} (+{r['tp2_pct']:.2f}%)" if show_levels else "—",
+                    "Buy Entry": fmt_price(r['entry']) if show_levels else "🔒 BTC Bearish",
+                    "Stop-Loss (SL)": f"{fmt_price(r['sl'])} (-{r['sl_pct']:.2f}%)" if show_levels else "—",
+                    "Target 1 (T1)": f"{fmt_price(r['tp1'])} (+{r['tp1_pct']:.2f}%)" if show_levels else "—",
+                    "Target 2 (T2)": f"{fmt_price(r['tp2'])} (+{r['tp2_pct']:.2f}%)" if show_levels else "—",
                     "Est. Time": f"~{r['est_h']}h",
                     "Timeframes [RSI(14)]": r['tf'],
                     "Risk Protocol": r['note']
@@ -171,7 +166,7 @@ with tab_perf:
         for item in st.session_state.signal_log:
             status, curr_p = audit_signal(item)
             item['status'] = status
-            item['current'] = fmt_p(curr_p) if curr_p > 0 else "-"
+            item['current'] = fmt_price(curr_p) if curr_p > 0 else "-"
 
     if st.session_state.signal_log:
         logs = st.session_state.signal_log
@@ -191,7 +186,7 @@ with tab_perf:
         p3.metric("Losses (SL Hit)", losses)
         p4.metric("Verified Win-Rate", f"{win_rate}%")
 
-        audit_df = pd.DataFrame([{"Time": x['time'], "Exchange": x['exch'], "Signal": x['score'], "Entry": fmt_p(x['entry']), "SL": fmt_p(x['sl']), "TP1": fmt_p(x['tp1']), "TP2": fmt_p(x['tp2']), "Current": x.get('current', '-'), "Outcome": x['status']} for x in reversed(logs)])
+        audit_df = pd.DataFrame([{"Time": x['time'], "Exchange": x['exch'], "Signal": x['score'], "Entry": fmt_price(x['entry']), "SL": fmt_price(x['sl']), "TP1": fmt_price(x['tp1']), "TP2": fmt_price(x['tp2']), "Current": x.get('current', '-'), "Outcome": x['status']} for x in reversed(logs)])
         st.dataframe(audit_df, use_container_width=True, hide_index=True)
         if st.button("Clear Audit Log"):
             st.session_state.signal_log = []
