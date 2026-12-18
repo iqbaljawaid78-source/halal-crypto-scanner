@@ -35,13 +35,14 @@ def add_trade(sig, exit_target, capital, fee_pct):
     row = {c: "" for c in COLS}
     row.update({
         "id": f"{sig['symbol']}-{int(time.time())}",
-        "symbol": sig["symbol"], "exchange": sig["exchange"],
+        "symbol": str(sig["symbol"]), "exchange": str(sig["exchange"]),
         "opened_at": now_utc().isoformat(),
-        "entry": sig["entry"], "sl": sig["sl"], "t1": sig["t1"], "t2": sig["t2"],
-        "exit_target": exit_target, "est_hours": sig["est_hours"],
-        "score_n": sig["score_n"], "score_pts": sig["score_pts"],
-        "tier": sig.get("tier", ""), "btc_state": sig.get("btc_state", ""),
-        "capital": capital, "fee_pct": fee_pct, "status": "OPEN",
+        "entry": str(sig["entry"]), "sl": str(sig["sl"]),
+        "t1": str(sig["t1"]), "t2": str(sig["t2"]),
+        "exit_target": str(exit_target), "est_hours": str(sig["est_hours"]),
+        "score_n": str(sig["score_n"]), "score_pts": str(sig["score_pts"]),
+        "tier": str(sig.get("tier", "")), "btc_state": str(sig.get("btc_state", "")),
+        "capital": str(capital), "fee_pct": str(fee_pct), "status": "OPEN",
     })
     new = pd.DataFrame([row])
     df = new if df.empty else pd.concat([df, new], ignore_index=True)
@@ -57,7 +58,7 @@ def refresh_open_trades():
             candles = fetch_candles(r["symbol"], r["exchange"], opened)
             res = evaluate(r.to_dict(), candles, now_utc())
             for k, v in res.items():
-                df.at[i, k] = v
+                df.at[i, k] = str(v) if v != "" else ""
             done += 1
         except Exception as e:
             errors.append(f"{r['symbol']}: {e}")
