@@ -24,6 +24,21 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
         if c2.button("▶ Start Practice Trade", key="pt_start", use_container_width=True, type="primary"):
             ok, msg = ps.add_trade(labels[pick], capital, fee_pct, override_used, source="main")
             (st.success if ok else st.warning)(msg)
+
+        # مومینٹم کوائنز کے لیے الگ پریکٹس ٹریڈ سیکشن
+        mom_sigs = [s for s in signals if s.get("is_momentum")]
+        if mom_sigs:
+            st.markdown("#### ⚡ Momentum 1% Scalp Setups")
+            m_labels = {f"⚡ {s['symbol']} · Vol {s['vol_ratio']}x": s for s in mom_sigs}
+            mc1, mc2 = st.columns([3.5, 1.5])
+            mpick = mc1.selectbox("Select Momentum Coin", list(m_labels), key="pt_mom_pick")
+            mc2.write("")
+            if mc2.button("⚡ Start 1% Scalp Trade", key="pt_mom_start", use_container_width=True):
+                msig = dict(m_labels[mpick])
+                msig["t1"] = msig["mom_t1"]
+                msig["t2"] = msig["mom_t1"]
+                ok, msg = ps.add_trade(msig, capital, fee_pct, override_used, source="momentum")
+                (st.success if ok else st.warning)(msg)
     else:
         st.info("پہلے لائیو اسکینر میں اسکین چلائیں، پھر یہاں سگنل چنیں۔")
 
@@ -76,7 +91,6 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
         })
         st.dataframe(sty_o, use_container_width=True, hide_index=True)
 
-        # صفر کینڈل والے کوائنز کی تشخیص کا ٹول
         zero_rows = open_[no_data_mask]
         if not zero_rows.empty:
             with st.expander("📡 صفر کینڈل والے کوائنز کی جانچ کریں"):
