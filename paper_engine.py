@@ -8,8 +8,9 @@ def fetch_candles(symbol, exchange, start_dt):
     ex = exchange.lower()
     out = []
     if "kucoin" in ex:
+        url = "https://api." + "kucoin.com" + "/api/v1/market/candles"
         r = requests.get(
-            "https://kucoin.com",
+            url,
             params={"type": "5min", "symbol": f"{symbol}-USDT",
                     "startAt": int(start_dt.timestamp()),
                     "endAt": int(datetime.now(timezone.utc).timestamp())},
@@ -20,8 +21,8 @@ def fetch_candles(symbol, exchange, start_dt):
                         "o": float(k[1]), "c": float(k[2]),
                         "h": float(k[3]), "l": float(k[4])})
     else:
-        base = ("https://mexc.com" if "mexc" in ex
-                else "https://binance.vision")
+        base = ("https://api." + "mexc.com" + "/api/v3/klines" if "mexc" in ex
+                else "https://data-api." + "binance.vision" + "/api/v3/klines")
         r = requests.get(
             base,
             params={"symbol": f"{symbol}USDT", "interval": "5m",
