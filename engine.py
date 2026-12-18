@@ -6,6 +6,9 @@ import time
 session = requests.Session()
 session.headers.update({"User-Agent": "Mozilla/5.0"})
 
+MIN_SL_PCT = 0.80
+MAX_SL_PCT = 1.50
+
 def get_active_symbols(exch):
     try:
         if exch == "Binance":
@@ -137,9 +140,9 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     wick_ok = (df_15['high'].iloc[-1] - max(p15, df_15['open'].iloc[-1])) <= (body * 1.5 + p15 * 0.001)
 
     if p4h > e20_4h and p1d >= e20_1d and adx1h >= 22:
-        m_state, t_bonus = f"📈 Bullish ({adx1h:.0f})", 1.0
+        m_state, t_bonus = f"▲ Bullish ({adx1h:.0f})", 1.0
     elif p4h < e20_4h and p1d < e20_1d:
-        m_state, t_bonus = f"📉 Bearish ({adx1h:.0f})", 0.2
+        m_state, t_bonus = f"▼ Bearish ({adx1h:.0f})", 0.2
     else:
         m_state, t_bonus = f"↔️ Sideways ({adx1h:.0f})", 0.6
 
@@ -153,13 +156,18 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     captions = {5: "🟢 Optimal", 4: "🔵 Strong", 3: "🟡 Watch", 2: "🟠 Weak", 1: "🟤 Caution", 0: "🔴 Avoid"}
     combined_status = f"{captions[score]} | {m_state}"
 
-    sl = max(min(p15 - (atr15 * 1.5), df_15['low'].iloc[-6:].min() * 0.998), p15 * 0.985)
-    sl_pct = ((p15 - sl) / p15) * 100
+    # محفوظ SL حد (کم از کم 0.80% اور زیادہ سے زیادہ 1.50%)
+    raw_sl = min(p15 - (atr15 * 1.5), df_15['low'].iloc[-6:].min() * 0.998)
+    raw_sl_pct = ((p15 - raw_sl) / p15) * 100
+    clamped_sl_pct = max(MIN_SL_PCT, min(MAX_SL_PCT, raw_sl_pct))
+    sl = p15 * (1 - clamped_sl_pct / 100)
+    sl_pct = clamped_sl_pct
+
     tp1, tp2 = p15 * (1 + t1_net + total_fee), p15 * (1 + t2_net + total_fee)
     est_h = round((tp2 - p15) / atr1h, 1) if atr1h > 0 else 0
     note = "HTF Bearish (1D/4H)" if ("Bearish" in m_state and score < 4) else ("Upper Wick Rejection" if not wick_ok else ("Move SL to Entry at +1%" if score >= 4 and btc_safe else f"Vol Ratio: {vol_ratio:.1f}x"))
 
-    return {"coin": coin, "exch": exch, "score": score, "pct": pct, "q_vol": q_vol, "display": f"{coin} {score}/5 ({pct:.2f}%)", "cap": combined_status, "entry": p15, "sl": sl, "sl_pct": sl_pct, "tp1": tp1, "tp1_pct": ((tp1-p15)/p15)*100, "tp2": tp2, "tp2_pct": ((tp2-p15)/p15)*100, "est_h": est_h, "qty": capital/p15, "tf": " | ".join(tf_details), "note": note, "ts": int(time.time() * 1000)}
+    return {"coin": coin, "tier": f"{score}/5", "exch": exch, "score": score, "pct": pct, "q_vol": q_vol, "display": f"{coin} {score}/5 ({pct:.1f} pts)", "cap": combined_status, "entry": p15, "sl": sl, "sl_pct": sl_pct, "tp1": tp1, "tp1_pct": ((tp1-p15)/p15)*100, "tp2": tp2, "tp2_pct": ((tp2-p15)/p15)*100, "est_h": est_h, "qty": capital/p15, "tf": " | ".join(tf_details), "note": note, "ts": int(time.time() * 1000)}
 
 def audit_signal(sig):
     df = get_klines(sig['coin'], "15m", sig['exch'], limit=100, start_ms=sig['ts'])
