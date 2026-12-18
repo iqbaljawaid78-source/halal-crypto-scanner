@@ -73,7 +73,8 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
         st.metric("مکمل ٹریڈز", n)
         if n < 30:
             st.warning("نمونہ ابھی چھوٹا ہے، نتیجہ اخذ نہ کریں۔ کم از کم تیس سے پچاس مکمل ٹریڈز چاہییں۔")
-                       c_t1, c_t2 = st.columns(2)
+
+        c_t1, c_t2 = st.columns(2)
         with c_t1:
             with st.container(border=True):
                 st.markdown("**🎯 If Exited at T1 (Safe Target)**")
