@@ -122,8 +122,8 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         else:
             tf_details.append(f"{tf}:❌({rsi:.0f})")
 
-    df_15, c15, e20_15, _, _, atr15, _ = tf_data["15m"]
-    df_1h, _, _, _, _, atr1h, adx1h = tf_data["1h"]
+    df_15, c15, e20_15, _, rsi15, atr15, _ = tf_data["15m"]
+    df_1h, c1h, e20_1h, _, rsi1h, atr1h, adx1h = tf_data["1h"]
     _, c4h, e20_4h, _, _, _, _ = tf_data["4h"]
     _, c1d, e20_1d, _, _, _, _ = tf_data["1d"]
 
@@ -174,7 +174,20 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     good_rr = rr_ok(live_entry, sl, tp1, total_fee * 100)
     actionable = (score >= 4) and (not low_vol) and good_rr
 
-    if not good_rr:
+    is_momentum = bool(
+        (65.0 <= rsi15 <= 80.0) and
+        (65.0 <= rsi1h <= 80.0) and
+        (vol_ratio >= 2.0) and
+        (c15 > e20_15) and
+        (c1h > e20_1h) and
+        wick_ok
+    )
+    mom_t1 = live_entry * (1 + 0.01 + total_fee)
+
+    if is_momentum:
+        note = "⚡ Momentum (1% Scalp)"
+        combined_status = f"⚡ Momentum | {m_state}"
+    elif not good_rr:
         note = "⚠️ Weak R/R (Net Risk > T1 Reward)"
     elif low_vol:
         note = f"⚠️ Low Volume ({vol_ratio:.2f}x)"
@@ -193,6 +206,7 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         "tier": f"{score}/5", "score": score, "score_n": score, "score_pts": f"{pts:.1f} pts", "pct": pts,
         "q_vol": q_vol, "display": f"{coin} {score}/5 ({pts:.1f} pts)", "cap": combined_status,
         "btc_state": "BULLISH" if btc_safe else "BEARISH", "actionable": actionable, "good_rr": good_rr,
+        "is_momentum": is_momentum, "mom_t1": mom_t1,
         "tf_ok": tf_ok, "vol_ratio": round(vol_ratio, 2), "fee_pct": round(total_fee * 100, 3),
         "entry": live_entry, "sl": sl, "sl_pct": sl_pct,
         "t1": tp1, "tp1": tp1, "tp1_pct": ((tp1-live_entry)/live_entry)*100, "tp1_net": t1_net * 100,
