@@ -2,7 +2,9 @@ import requests
 import pandas as pd
 import numpy as np
 import time
-from helpers import safe_sl
+from datetime import datetime, timezone
+from helpers import safe_sl, rr_ok
+from paper_engine import fetch_candles, evaluate
 
 session = requests.Session()
 session.headers.update({"User-Agent": "Mozilla/5.0"})
@@ -29,15 +31,12 @@ def get_active_symbols(exch):
         pass
     return {}
 
-def get_klines(symbol, interval, exch="Binance", limit=65, start_ms=None):
+def get_klines(symbol, interval, exch="Binance", limit=65):
     s = symbol.strip().upper()
     if exch == "Binance":
         u = "https://data-api." + "binance.vision" + "/api/v3/klines"
-        params = {"symbol": f"{s}USDT", "interval": interval, "limit": limit}
-        if start_ms:
-            params["startTime"] = int(start_ms)
         try:
-            r = session.get(u, params=params, timeout=4)
+            r = session.get(u, params={"symbol": f"{s}USDT", "interval": interval, "limit": limit}, timeout=4)
             if r.status_code == 200 and isinstance(r.json(), list) and len(r.json()) > 5:
                 df = pd.DataFrame(r.json(), columns=['time','open','high','low','close','vol','ct','qv','tr','tb','tq','ig'])
                 for c in ['time', 'open', 'high', 'low', 'close', 'vol', 'qv']:
@@ -48,28 +47,21 @@ def get_klines(symbol, interval, exch="Binance", limit=65, start_ms=None):
     elif exch == "KuCoin":
         m = {"15m": "15min", "30m": "30min", "1h": "1hour", "4h": "4hour", "1d": "1day"}
         u = "https://api." + "kucoin.com" + "/api/v1/market/candles"
-        params = {"type": m.get(interval, "15min"), "symbol": f"{s}-USDT"}
-        if start_ms:
-            params["startAt"] = int(start_ms / 1000)
         try:
-            r = session.get(u, params=params, timeout=4)
+            r = session.get(u, params={"type": m.get(interval, "15min"), "symbol": f"{s}-USDT"}, timeout=4)
             d = r.json().get("data", []) if r.status_code == 200 else []
             if isinstance(d, list) and len(d) > 5:
                 df = pd.DataFrame(d[:limit][::-1], columns=['time','open','close','high','low','vol','qv'])
                 for c in ['time', 'open', 'high', 'low', 'close', 'vol', 'qv']:
                     df[c] = df[c].astype(float)
-                df['time'] = df['time'] * 1000
                 return df
         except:
             pass
     elif exch == "MEXC":
         m = {"15m": "15m", "30m": "30m", "1h": "60m", "4h": "4h", "1d": "1d"}
         u = "https://api." + "mexc.com" + "/api/v3/klines"
-        params = {"symbol": f"{s}USDT", "interval": m.get(interval, "15m"), "limit": limit}
-        if start_ms:
-            params["startTime"] = int(start_ms)
         try:
-            r = session.get(u, params=params, timeout=4)
+            r = session.get(u, params={"symbol": f"{s}USDT", "interval": m.get(interval, "15m"), "limit": limit}, timeout=4)
             if r.status_code == 200 and isinstance(r.json(), list) and len(r.json()) > 5:
                 df = pd.DataFrame(r.json(), columns=['time','open','high','low','close','vol','ct','qv'])
                 for c in ['time', 'open', 'high', 'low', 'close', 'vol', 'qv']:
@@ -134,6 +126,11 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     if q_vol == 0:
         q_vol = df_15['qv'].iloc[-96:].sum() if 'qv' in df_15 else (curr_vol * p15 * 96)
 
+    # B4: کم والیم ہونے پر اسکور میں کمی
+    low_vol = vol_ratio < 1.0
+    if low_vol and score > 0:
+        score -= 1
+
     body = abs(p15 - df_15['open'].iloc[-1])
     wick_ok = (df_15['high'].iloc[-1] - max(p15, df_15['open'].iloc[-1])) <= (body * 1.5 + p15 * 0.001)
 
@@ -159,31 +156,47 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
 
     tp1, tp2 = p15 * (1 + t1_net + total_fee), p15 * (1 + t2_net + total_fee)
     est_h = round((tp2 - p15) / atr1h, 1) if atr1h > 0 else 0
-    note = "HTF Bearish (1D/4H)" if ("Bearish" in m_state and score < 4) else ("Upper Wick Rejection" if not wick_ok else ("Move SL to Entry at +1%" if score >= 4 and btc_safe else f"Vol Ratio: {vol_ratio:.1f}x"))
+
+    # B3: Risk/Reward چیک (فیس سمیت)
+    good_rr = rr_ok(p15, sl, tp1, total_fee * 100)
+    actionable = (score >= 4) and (not low_vol) and good_rr
+
+    if not good_rr:
+        note = "⚠️ Weak R/R (Net Risk > T1 Reward)"
+    elif low_vol:
+        note = f"⚠️ Low Volume ({vol_ratio:.2f}x)"
+    elif "Bearish" in m_state and score < 4:
+        note = "HTF Bearish (1D/4H)"
+    elif not wick_ok:
+        note = "Upper Wick Rejection"
+    elif actionable and btc_safe:
+        note = "Move SL to Entry at +1%"
+    else:
+        note = f"Vol Ratio: {vol_ratio:.1f}x"
 
     return {
         "coin": coin, "symbol": coin, "exchange": exch, "exch": exch,
         "tier": f"{score}/5", "score": score, "score_n": score, "score_pts": f"{pts:.1f} pts", "pct": pts,
         "q_vol": q_vol, "display": f"{coin} {score}/5 ({pts:.1f} pts)", "cap": combined_status,
-        "btc_state": "BULLISH" if btc_safe else "BEARISH",
+        "btc_state": "BULLISH" if btc_safe else "BEARISH", "actionable": actionable, "good_rr": good_rr,
         "entry": p15, "sl": sl, "sl_pct": sl_pct,
-        "t1": tp1, "tp1": tp1, "tp1_pct": ((tp1-p15)/p15)*100,
-        "t2": tp2, "tp2": tp2, "tp2_pct": ((tp2-p15)/p15)*100,
+        "t1": tp1, "tp1": tp1, "tp1_pct": ((tp1-p15)/p15)*100, "tp1_net": t1_net * 100,
+        "t2": tp2, "tp2": tp2, "tp2_pct": ((tp2-p15)/p15)*100, "tp2_net": t2_net * 100,
         "est_h": est_h, "est_hours": est_h, "qty": capital/p15,
         "tf": " | ".join(tf_details), "note": note, "ts": int(time.time() * 1000)
     }
 
 def audit_signal(sig):
-    df = get_klines(sig['coin'], "15m", sig['exch'], limit=100, start_ms=sig['ts'])
-    if df is None or len(df) == 0:
+    try:
+        opened = datetime.fromisoformat(sig['opened_at']) if 'opened_at' in sig else datetime.fromtimestamp(sig['ts'] / 1000, timezone.utc)
+        candles = fetch_candles(sig['coin'], sig['exch'], opened)
+        tr_dict = {
+            "entry": sig['entry'], "sl": sig['sl'], "t1": sig['tp1'], "t2": sig['tp2'],
+            "exit_target": "T1", "fee_pct": sig.get('fee_pct', 0.2), "capital": 100,
+            "est_hours": sig.get('est_hours', 2), "opened_at": opened.isoformat()
+        }
+        res = evaluate(tr_dict, candles, datetime.now(timezone.utc))
+        st_map = {"SL": "SL Hit (-Loss)", "TP": "TP1 Hit (Win)", "EXPIRED": "Expired", "OPEN": "Active / Open"}
+        return st_map.get(res['status'], res['status']), res['exit_price']
+    except:
         return "Pending", 0.0
-    max_h = df['high'].max()
-    min_l = df['low'].min()
-    curr = df['close'].iloc[-1]
-    if min_l <= sig['sl']:
-        return "SL Hit (-Loss)", curr
-    if max_h >= sig['tp2']:
-        return "TP2 Hit (Full Win)", curr
-    if max_h >= sig['tp1']:
-        return "TP1 Hit (Safe Win)", curr
-    return "Active / Open", curr
