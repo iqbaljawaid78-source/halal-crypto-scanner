@@ -3,12 +3,14 @@ import time
 from datetime import datetime, timezone
 import pandas as pd
 from paper_engine import fetch_candles, evaluate
+from engine import MODEL_VERSION
 
 FILE = "paper_trades.csv"
 COLS = [
-    "id", "symbol", "exchange", "source", "model_version", "opened_at",
-    "entry", "sl", "t1", "t2", "exit_target", "est_hours", "est_hours_alt",
+    "id", "symbol", "exchange", "source", "model_version", "eval_version", "scan_id",
+    "opened_at", "entry", "sl", "t1", "t2", "exit_target", "est_hours", "est_hours_alt",
     "score_n", "score_pts", "tier", "btc_state", "override", "vol_ratio",
+    "flags", "rsi_15m", "adx_1h", "atr1h_pct",
     "candles_used", "last_candle_time",
     "capital", "fee_pct", "status", "closed_at", "exit_price", "hit_hours",
     "pnl_pct", "pnl_usdt", "runup_pct", "drawdown_pct", "time_verdict",
@@ -28,7 +30,6 @@ def normalize_df(df):
     df["model_version"] = df["model_version"].replace("", "v1-live-candle")
     df["override"] = df["override"].replace("", "OFF")
     df["btc_state"] = df["btc_state"].replace("", "UNKNOWN")
-    # پرانے سنگل ٹارگٹ ریکارڈز کو نئے T1/T2 کالمز میں محفوظ رکھیں
     for i, r in df.iterrows():
         if r["t1_status"] == "" and r["status"] in ("TP", "SL", "EXPIRED"):
             df.at[i, "t1_status"] = r["status"]
@@ -56,7 +57,7 @@ def save(df):
     df = normalize_df(df)
     df.to_csv(FILE, index=False)
 
-def add_trade(sig, capital, fee_pct, override_used=False, source="main"):
+def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id=""):
     df = load()
     if ((df["symbol"] == sig["symbol"]) & (df["status"] == "OPEN") & (df["source"] == source)).any():
         return False, "اس کوائن کا پریکٹس ٹریڈ پہلے سے کھلا ہے۔"
@@ -73,11 +74,15 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main"):
     if not ov_val:
         ov_val = "ON" if override_used else "OFF"
 
+    final_scan_id = str(scan_id or sig.get("scan_id", ""))
+
     row = {c: "" for c in COLS}
     row.update({
         "id": f"{sig['symbol']}-{source}-{int(time.time())}",
         "symbol": str(sig["symbol"]), "exchange": str(sig["exchange"]),
-        "source": str(source), "model_version": str(sig.get("model_version", "v2-closed-candles")),
+        "source": str(source), "model_version": str(sig.get("model_version", MODEL_VERSION)),
+        "eval_version": "",
+        "scan_id": final_scan_id,
         "opened_at": now_utc().isoformat(),
         "entry": str(sig["entry"]), "sl": str(sig["sl"]),
         "t1": str(sig["t1"]), "t2": str(sig["t2"]),
@@ -88,6 +93,10 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main"):
         "btc_state": str(sig.get("btc_state", "UNKNOWN")),
         "override": str(ov_val),
         "vol_ratio": str(sig.get("vol_ratio", "")),
+        "flags": str(sig.get("flags", "")),
+        "rsi_15m": str(sig.get("rsi_15m", "")),
+        "adx_1h": str(sig.get("adx_1h", "")),
+        "atr1h_pct": str(sig.get("atr1h_pct", "")),
         "candles_used": "0", "last_candle_time": "",
         "capital": str(capital), "fee_pct": str(fee_pct), "status": "OPEN",
     })
@@ -114,3 +123,4 @@ def refresh_open_trades(source_filter=None):
             errors.append(f"{r['symbol']}: {e}")
     save(df)
     return done, errors
+
