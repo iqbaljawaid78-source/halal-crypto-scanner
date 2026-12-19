@@ -25,42 +25,60 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
             ok, msg = ps.add_trade(labels[pick], capital, fee_pct, override_used, source="main")
             (st.success if ok else st.warning)(msg)
 
-        # 1) پہلے خالص Momentum (RSI 65–80) والے کوائنز ڈھونڈیں اور 65 کے قریب ترین پہلے رکھیں
-        mom_sigs = [s for s in signals if s.get("is_momentum")]
-        if mom_sigs:
-            mom_sigs.sort(key=lambda x: (
+        confirmed_mom = [s for s in signals if s.get("is_momentum")]
+        if confirmed_mom:
+            confirmed_mom.sort(key=lambda x: (
                 float(x.get("rsi_15m", 99) or 99) > 70.0,
                 abs(float(x.get("rsi_15m", 99) or 99) - 65.0),
                 -float(x.get("vol_ratio", 0) or 0)
             ))
-            sec_title = "#### ⚡ Momentum 1% Scalp Setups"
-        else:
-            # 2) اگر ابھی کوئی 65+ نہ ہو تو 58+ RSI اور زیادہ والیوم والے ٹاپ امیدوار دکھائیں تاکہ سیکشن کبھی غائب نہ ہو
-            mom_sigs = [
-                s for s in signals
-                if float(s.get("rsi_15m", 0) or 0) >= 58.0 and float(s.get("vol_ratio", 0) or 0) >= 1.2
-            ]
-            mom_sigs.sort(key=lambda x: (
-                -float(x.get("rsi_15m", 0) or 0),
-                -float(x.get("vol_ratio", 0) or 0)
-            ))
-            sec_title = "#### ⚡ Momentum 1% Scalp Setups (Building Momentum · RSI 58+)"
-
-        if mom_sigs:
-            st.markdown(sec_title)
+            st.markdown("#### ⚡ Momentum Scalp Setups (Confirmed)")
             m_labels = {
                 f"⚡ {s['symbol']} · RSI {s.get('rsi_15m', '—')} · Vol {s['vol_ratio']}x": s
-                for s in mom_sigs[:15]
+                for s in confirmed_mom
             }
-            mc1, mc2 = st.columns([3.5, 1.5])
+            mc1, mc2, mc3 = st.columns([2.8, 1.35, 1.35])
             mpick = mc1.selectbox("Select Momentum Coin", list(m_labels), key="pt_mom_pick")
             mc2.write("")
-            if mc2.button("⚡ Start 1% Scalp Trade", key="pt_mom_start", use_container_width=True):
+            mc3.write("")
+            if mc2.button("⚡ Start MOM (1.0%)", key="pt_mom_start", use_container_width=True):
                 msig = dict(m_labels[mpick])
                 msig["t1"] = msig["mom_t1"]
                 msig["t2"] = msig["mom_t1"]
                 ok, msg = ps.add_trade(msig, capital, fee_pct, override_used, source="MOM")
                 (st.success if ok else st.warning)(msg)
+            if mc3.button("⚡ Start MOM2 (1.2%)", key="pt_mom2_start", use_container_width=True):
+                msig2 = dict(m_labels[mpick])
+                msig2["sl"] = msig2.get("mom2_sl", msig2["sl"])
+                msig2["t1"] = msig2.get("mom2_t1", msig2["mom_t1"])
+                msig2["t2"] = msig2.get("mom2_t1", msig2["mom_t1"])
+                ok, msg = ps.add_trade(msig2, capital, fee_pct, override_used, source="MOM2")
+                (st.success if ok else st.warning)(msg)
+        else:
+            building_mom = [
+                s for s in signals
+                if float(s.get("rsi_15m", 0) or 0) >= 58.0 and float(s.get("vol_ratio", 0) or 0) >= 1.2
+            ]
+            building_mom.sort(key=lambda x: (
+                -float(x.get("rsi_15m", 0) or 0),
+                -float(x.get("vol_ratio", 0) or 0)
+            ))
+            if building_mom:
+                st.markdown("#### ⚡ Building Momentum (RSI >= 58) — `not a confirmed signal`")
+                st.caption("⚠️ not a confirmed signal")
+                f_labels = {
+                    f"⚡ {s['symbol']} · RSI {s.get('rsi_15m', '—')} · Vol {s['vol_ratio']}x (not a confirmed signal)": s
+                    for s in building_mom[:15]
+                }
+                fc1, fc2 = st.columns([3.5, 1.5])
+                fpick = fc1.selectbox("Select Candidate", list(f_labels), key="pt_momf_pick")
+                fc2.write("")
+                if fc2.button("⚡ Start MOM-F Trade", key="pt_momf_start", use_container_width=True):
+                    fsig = dict(f_labels[fpick])
+                    fsig["t1"] = fsig["mom_t1"]
+                    fsig["t2"] = fsig["mom_t1"]
+                    ok, msg = ps.add_trade(fsig, capital, fee_pct, override_used, source="MOM-F")
+                    (st.success if ok else st.warning)(msg)
     else:
         st.info("پہلے لائیو اسکینر میں اسکین چلائیں، پھر یہاں سگنل چنیں۔")
 
@@ -81,7 +99,7 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
     open_ = open_all[c_cnt_all > 0].copy()
     nodata_open = open_all[c_cnt_all == 0].copy()
     nodata_closed = df[is_nodata_status].copy()
-    closed = df[df["status"].isin(["TP", "SL", "EXPIRED"])].copy()
+    closed = df[df["status"].isin(["TP", "BE", "SL", "EXPIRED"])].copy()
 
     st.markdown("#### ⏳ Open Trades")
     if open_.empty:
@@ -90,6 +108,7 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
         st.caption(LEGEND)
         o_disp = pd.DataFrame(index=open_.index)
         o_disp["symbol"] = open_["symbol"]
+        o_disp["source"] = open_["source"].replace("", "—")
         o_disp["t1_status"] = open_["t1_status"]
         o_disp["t2_status"] = open_["t2_status"]
         o_disp["floating_%"] = open_["pnl_pct"]
