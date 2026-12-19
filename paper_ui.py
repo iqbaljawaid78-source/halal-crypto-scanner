@@ -5,6 +5,7 @@ from paper_engine import diagnose_symbol
 from helpers import fmt_price
 from trade_style import LEGEND, style_trades
 from audit_view import render_audit, _local
+from momentum_guard import apply_momentum_safeguards
 
 NUM = ["entry", "sl", "t1", "t2", "est_hours", "est_hours_alt", "score_n", "capital",
        "exit_price", "hit_hours", "pnl_pct", "pnl_usdt", "runup_pct", "drawdown_pct",
@@ -27,16 +28,34 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
 
         mom_sigs = [s for s in signals if s.get("is_momentum")]
         if mom_sigs:
-            st.markdown("#### ⚡ Momentum 1% Scalp Setups")
-            m_labels = {f"⚡ {s['symbol']} · Vol {s['vol_ratio']}x": s for s in mom_sigs}
+            st.markdown("#### ⚡ Momentum 1% Scalp Setups (`source='MOM'`)")
+            m_labels = {}
+            for s in mom_sigs:
+                guarded = apply_momentum_safeguards(s, fee_pct, df_15m=s.get("m15_df"), rsi_15m=s.get("rsi_15m"))
+                rr_txt = f"Net R/R {guarded.get('net_rr', 0)}x"
+                ema_txt = f"EMA20 {guarded.get('ema20_dist_pct', 0):+.2f}%"
+                m_labels[f"⚡ [MOM] {s['symbol']} · Vol {s['vol_ratio']}x · {rr_txt} · {ema_txt}"] = guarded
+
             mc1, mc2 = st.columns([3.5, 1.5])
             mpick = mc1.selectbox("Select Momentum Coin", list(m_labels), key="pt_mom_pick")
             mc2.write("")
+
+            selected_mom = m_labels[mpick]
+            # Momentum Safeguards میٹرکس اور وارننگز دکھائیں
+            m_col1, m_col2, m_col3 = st.columns(3)
+            m_col1.metric("Net R/R (After Fee)", f"{selected_mom.get('net_rr', 0)}x")
+            m_col2.metric("15m EMA20 Distance", f"{selected_mom.get('ema20_dist_pct', 0):+.2f}%")
+            rsi_val = selected_mom.get("rsi_15m")
+            m_col3.metric("15m RSI(14)", f"{rsi_val}" if rsi_val is not None else "—")
+
+            for w in selected_mom.get("mom_warnings", []):
+                st.warning(w)
+
             if mc2.button("⚡ Start 1% Scalp Trade", key="pt_mom_start", use_container_width=True):
-                msig = dict(m_labels[mpick])
-                msig["t1"] = msig["mom_t1"]
-                msig["t2"] = msig["mom_t1"]
-                ok, msg = ps.add_trade(msig, capital, fee_pct, override_used, source="momentum")
+                msig = dict(selected_mom)
+                msig["t1"] = msig.get("mom_t1", msig.get("t1"))
+                msig["t2"] = msig.get("mom_t1", msig.get("t2"))
+                ok, msg = ps.add_trade(msig, capital, fee_pct, override_used, source="MOM")
                 (st.success if ok else st.warning)(msg)
     else:
         st.info("پہلے لائیو اسکینر میں اسکین چلائیں، پھر یہاں سگنل چنیں۔")
@@ -68,6 +87,7 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
         st.caption(LEGEND)
         o_disp = pd.DataFrame(index=open_.index)
         o_disp["symbol"] = open_["symbol"]
+        o_disp["source"] = open_["source"].replace("", "—")
         o_disp["t1_status"] = open_["t1_status"]
         o_disp["t2_status"] = open_["t2_status"]
         o_disp["floating_%"] = open_["pnl_pct"]
@@ -126,3 +146,4 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
     if up is not None and st.button("Restore now", key="pt_restore"):
         ps.save(pd.read_csv(up, dtype=str, keep_default_na=False))
         st.success("فائل کامیابی سے بحال ہو گئی ہے، اب صفحہ ریفریش کریں۔")
+
