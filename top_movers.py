@@ -29,13 +29,12 @@ def fetch_24h_tickers(exchange_name):
     errors = []
 
     if exchange_name == "Binance":
-        urls = [
-            "https://" + "data-api." + "binance.vision/api/v3/ticker/24hr",
-            "https://" + "api1." + "https://binance.com",
-            "https://" + "api2." + "https://binance.com",
-            "https://" + "api." + "https://binance.com"
+        b_urls = [
+            "https://data-api." + "binance" + ".vision/api/v3/ticker/24hr",
+            "https://api1." + "binance" + ".com/api/v3/ticker/24hr",
+            "https://api." + "binance" + ".com/api/v3/ticker/24hr"
         ]
-        for url in urls:
+        for url in b_urls:
             try:
                 resp = requests.get(url, headers=HEADERS, timeout=10)
                 if resp.status_code == 200:
@@ -59,7 +58,7 @@ def fetch_24h_tickers(exchange_name):
                 errors.append(str(e))
 
     elif exchange_name == "KuCoin":
-        url = "https://" + "api." + "https://kucoin.com"
+        url = "https://api." + "kucoin" + ".com/api/v1/market/allTickers"
         try:
             resp = requests.get(url, headers=HEADERS, timeout=12)
             if resp.status_code == 200:
@@ -82,7 +81,7 @@ def fetch_24h_tickers(exchange_name):
             errors.append(str(e))
 
     elif exchange_name == "MEXC":
-        url = "https://" + "api." + "https://mexc.com"
+        url = "https://api." + "mexc" + ".com/api/v3/ticker/24hr"
         try:
             resp = requests.get(url, headers=HEADERS, timeout=12)
             if resp.status_code == 200:
