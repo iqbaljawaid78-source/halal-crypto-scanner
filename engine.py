@@ -26,7 +26,7 @@ def get_active_symbols(exch):
             u = "https://api." + "mexc" + ".com/api/v3/ticker/24hr"
             r = session.get(u, timeout=6)
             if r.status_code == 200:
-                return {item['symbol'][:-4]: float(item.get('quoteVolume', 0)) for item in r.json() if item['symbol'].endswith('USDT') and float(item['quoteVolume']) > 0}
+                return {item['symbol'][:-4]: float(item['quoteVolume', 0]) for item in r.json() if item['symbol'].endswith('USDT') and float(item['quoteVolume']) > 0}
     except:
         pass
     return {}
@@ -180,8 +180,23 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     est_h_alt = round((tp2_dist_pct * sl_pct) / (h_vol_std ** 2), 1) if h_vol_std > 0.05 else est_h
 
     good_rr = rr_ok(live_entry, sl, tp1, total_fee * 100)
-    actionable = (score >= 4) and (not low_vol) and good_rr
 
+    # 1. اسمارٹ بیئرش مارکیٹ فلٹر (کمزور بیئرش ٹریڈز روکنا)
+    bearish_smart_ok = bool(
+        (score >= 4) and (vol_ratio >= 2.0) and (adx1h >= 25.0) and (c1h > e20_1h) and wick_ok
+    )
+    if btc_safe:
+        actionable = (score >= 4) and (not low_vol) and good_rr
+    else:
+        actionable = bearish_smart_ok and good_rr
+
+    # 2. بلش مارکیٹ میں >2% رنر فلٹر
+    atr1h_pct = (atr1h / live_entry) * 100 if live_entry > 0 else 0.0
+    is_bull_runner = bool(
+        btc_safe and (c4h > e20_4h) and (c1d > e20_1d) and (adx1h >= 28.0) and (atr1h_pct >= 1.2) and (vol_ratio >= 1.5)
+    )
+
+    # 3. مومنٹم سیٹ اپ اور RSI 65 کے بالکل قریب تازہ بریک آؤٹ رینک
     is_momentum = bool(
         (65.0 <= rsi15 <= 80.0) and
         (65.0 <= rsi1h <= 80.0) and
@@ -191,10 +206,17 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         wick_ok
     )
     mom_t1 = live_entry * (1 + 0.01 + total_fee)
+    mom_fresh_dist = round(abs(float(rsi15) - 65.0), 2) if is_momentum else 999.0
 
     if is_momentum:
-        note = "⚡ Momentum (1% Scalp)"
+        fresh_tag = "Fresh <70" if rsi15 <= 70.0 else "Late >70"
+        note = f"⚡ Momentum ({fresh_tag}, RSI {rsi15:.0f})"
         combined_status = f"⚡ Momentum | {m_state}"
+    elif is_bull_runner:
+        note = "🚀 >2% Runner (Strong Bull Trend)"
+        combined_status = f"🚀 >2% Runner | {m_state}"
+    elif not btc_safe and not bearish_smart_ok:
+        note = "🛡️ Blocked by Smart Bearish Filter"
     elif not good_rr:
         note = "⚠️ Weak R/R (Net Risk > T1 Reward)"
     elif low_vol:
@@ -215,7 +237,8 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         "tier": f"{score}/5", "score": score, "score_n": score, "score_pts": f"{pts:.1f} pts", "pct": pts,
         "q_vol": q_vol, "display": f"{coin} {score}/5 ({pts:.1f} pts)", "cap": combined_status,
         "btc_state": "BULLISH" if btc_safe else "BEARISH", "actionable": actionable, "good_rr": good_rr,
-        "is_momentum": is_momentum, "mom_t1": mom_t1,
+        "is_momentum": is_momentum, "mom_t1": mom_t1, "mom_fresh_dist": mom_fresh_dist,
+        "is_bull_runner": is_bull_runner, "bearish_smart_ok": bearish_smart_ok,
         "tf_ok": tf_ok, "vol_ratio": round(vol_ratio, 2), "fee_pct": round(total_fee * 100, 3),
         "entry": live_entry, "sl": sl, "sl_pct": sl_pct,
         "t1": tp1, "tp1": tp1, "tp1_pct": ((tp1-live_entry)/live_entry)*100, "tp1_net": t1_net * 100,
