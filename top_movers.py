@@ -29,13 +29,7 @@ def fetch_24h_tickers(exchange_name):
     errors = []
 
     if exchange_name == "Binance":
-        domains = [
-            "data-api.binance.vision",
-            "https://binance.com",
-            "https://binance.com",
-            "https://binance.com",
-            "https://binance.com"
-        ]
+        domains = ["data-api.binance.vision", "https://binance.com", "https://binance.com", "https://binance.com"]
         for dom in domains:
             url = f"https://{dom}/api/v3/ticker/24hr"
             try:
@@ -61,7 +55,8 @@ def fetch_24h_tickers(exchange_name):
                 errors.append(f"{dom}: {e}")
 
     elif exchange_name == "KuCoin":
-        url = "https://kucoin.com"
+        dom = "https://kucoin.com"
+        url = f"https://{dom}/api/v1/market/allTickers"
         try:
             resp = requests.get(url, headers=HEADERS, timeout=12)
             if resp.status_code == 200:
@@ -84,7 +79,8 @@ def fetch_24h_tickers(exchange_name):
             errors.append(str(e))
 
     elif exchange_name == "MEXC":
-        url = "https://mexc.com"
+        dom = "https://mexc.com"
+        url = f"https://{dom}/api/v3/ticker/24hr"
         try:
             resp = requests.get(url, headers=HEADERS, timeout=12)
             if resp.status_code == 200:
