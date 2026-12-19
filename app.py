@@ -48,6 +48,11 @@ def send_ntfy(topic, title, message):
         except:
             pass
 
+def clean_cell(val):
+    if val is None or str(val).strip() in ("", "None", "nan", "NaN"):
+        return "—"
+    return str(val)
+
 with st.sidebar:
     st.markdown("### ◈ TERMINAL CONTROLS")
     if st.button("Sign Out", use_container_width=True):
@@ -98,13 +103,13 @@ with tab_scan:
                     s_res = apply_momentum_safeguards(s_res, total_fee * 100, df_15m=s_res.get('m15_df'), rsi_15m=s_res.get('rsi_15m'))
                 with st.container(border=True):
                     st.markdown(f"#### {s_res['display']} — {s_res['cap']}")
-                    st.caption(f"Timeframes [RSI(14)]: {s_res['tf']}")
+                    st.caption(f"Timeframes [RSI(14)]: {clean_cell(s_res.get('tf'))}")
                     m1, m2, m3, m4 = st.columns(4)
-                    m1.metric("Buy Entry", fmt_price(s_res['entry']), f"{s_res['qty']:.2f} units")
-                    m2.metric("Stop-Loss (SL)", fmt_price(s_res['sl']), f"-{s_res['sl_pct']:.2f}%", delta_color="inverse")
-                    m3.metric("Target 1 (T1)", fmt_price(s_res['tp1']), f"price +{s_res['tp1_pct']:.2f}% | net +{s_res['tp1_net']:.2f}%")
-                    m4.metric("Target 2 (T2)", fmt_price(s_res['tp2']), f"price +{s_res['tp2_pct']:.2f}% | net +{s_res['tp2_net']:.2f}%")
-                    st.caption(f"Est. Time: ~{s_res['est_h']}h (Alt: ~{s_res['est_hours_alt']}h)  |  Protocol: {s_res['note']}")
+                    m1.metric("Buy Entry", clean_cell(fmt_price(s_res['entry'])), f"{s_res['qty']:.2f} units")
+                    m2.metric("Stop-Loss (SL)", clean_cell(fmt_price(s_res['sl'])), f"-{s_res['sl_pct']:.2f}%", delta_color="inverse")
+                    m3.metric("Target 1 (T1)", clean_cell(fmt_price(s_res['tp1'])), f"price +{s_res['tp1_pct']:.2f}% | net +{s_res['tp1_net']:.2f}%")
+                    m4.metric("Target 2 (T2)", clean_cell(fmt_price(s_res['tp2'])), f"price +{s_res['tp2_pct']:.2f}% | net +{s_res['tp2_net']:.2f}%")
+                    st.caption(f"Est. Time: ~{s_res['est_h']}h (Alt: ~{s_res['est_hours_alt']}h)  |  Protocol: {clean_cell(s_res.get('note'))}")
             elif s_res and s_res.get('dead'):
                 st.warning(f"💀 {search_coin.upper()} is inactive / frozen ({s_res['dead_reason']}).")
             else:
@@ -115,7 +120,11 @@ with tab_scan:
         st.warning("⚠️ BTC Guard is BEARISH: Trade entries are locked to protect capital.")
         override_btc = st.checkbox("Override BTC Guard & show entry prices anyway (At your own risk)")
 
-    if st.button(f"Run High-Speed Watchlist Scan ({exchange})", type="primary", use_container_width=True) or auto_scan:
+    b_col1, b_col2 = st.columns([3.5, 1.5])
+    run_clicked = b_col1.button(f"Run High-Speed Watchlist Scan ({exchange})", type="primary", use_container_width=True)
+    compact_view = b_col2.toggle("📋 Compact View", value=False, help="صرف کوائن، اسکور، انٹری، SL، T1 اور T2 دکھائیں")
+
+    if run_clicked or auto_scan:
         t0 = time.time()
         raw_list = list(dict.fromkeys([c.strip().upper() for c in coins_input.split(",") if c.strip()]))
         active_map = get_active_symbols(exchange)
@@ -147,7 +156,7 @@ with tab_scan:
 
             if dead_list:
                 with st.expander(f"💀 Dead / Inactive Markets ({len(dead_list)})"):
-                    st.dataframe(pd.DataFrame([{"Coin": d['symbol'], "Reason": d['dead_reason']} for d in dead_list]), use_container_width=True, hide_index=True)
+                    st.dataframe(pd.DataFrame([{"Coin": clean_cell(d.get('symbol')), "Reason": clean_cell(d.get('dead_reason'))} for d in dead_list]), use_container_width=True, hide_index=True)
 
             top_signals = [r for r in live_results if r['actionable'] and (btc_safe or override_btc)]
             if top_signals:
@@ -158,34 +167,71 @@ with tab_scan:
                     with st.container(border=True):
                         st.markdown(f"**{tp['display']}**  —  `{tp['cap']}`")
                         c_a, c_b, c_c, c_d = st.columns(4)
-                        c_a.metric("Buy Entry", fmt_price(tp['entry']), f"{tp['qty']:.2f} units")
-                        c_b.metric("SL Trigger", fmt_price(tp['sl']), f"-{tp['sl_pct']:.2f}%", delta_color="inverse")
-                        c_c.metric("TP1 (Safe)", fmt_price(tp['tp1']), f"price +{tp['tp1_pct']:.2f}% | net +{tp['tp1_net']:.2f}%")
-                        c_d.metric("TP2 (Full)", fmt_price(tp['tp2']), f"price +{tp['tp2_pct']:.2f}% | net +{tp['tp2_net']:.2f}%")
-                        st.caption(f"Est. Time: ~{tp['est_h']}h (Alt: ~{tp['est_hours_alt']}h)  |  {tp['note']}")
-
-            show_levels = btc_safe or override_btc
-            rows = []
-            for r in live_results:
-                allow_row = show_levels and (r['score'] >= 3 or r.get('is_momentum'))
-                rows.append({
-                    "Coin & Tech Score": r['display'],
-                    "Tier & Trend (ADX)": r['cap'],
-                    "Buy Entry": fmt_price(r['entry']) if allow_row else ("🔒 BTC Bearish" if not show_levels else "— (<3/5)"),
-                    "Stop-Loss (SL)": f"{fmt_price(r['sl'])} (-{r['sl_pct']:.2f}%)" if allow_row else "—",
-                    "Target 1 (T1)": f"{fmt_price(r['tp1'])} (price +{r['tp1_pct']:.2f}% | net +{r['tp1_net']:.2f}%)" if allow_row else "—",
-                    "Target 2 (T2)": f"{fmt_price(r['tp2'])} (price +{r['tp2_pct']:.2f}% | net +{r['tp2_net']:.2f}%)" if allow_row else "—",
-                    "Est. Time": f"~{r['est_h']}h (Alt:{r['est_hours_alt']}h)",
-                    "Timeframes [RSI(14)]": r['tf'],
-                    "Risk Protocol": r['note']
-                })
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-        else:
-            st.warning("No active feed data returned.")
+                        c_a.metric("Buy Entry", clean_cell(fmt_price(tp['entry'])), f"{tp['qty']:.2f} units")
+                        c_b.metric("SL Trigger", clean_cell(fmt_price(tp['sl'])), f"-{tp['sl_pct']:.2f}%", delta_color="inverse")
+                        c_c.metric("TP1 (Safe)", clean_cell(fmt_price(tp['tp1'])), f"price +{tp['tp1_pct']:.2f}% | net +{tp['tp1_net']:.2f}%")
+                        c_d.metric("TP2 (Full)", clean_cell(fmt_price(tp['tp2'])), f"price +{tp['tp2_pct']:.2f}% | net +{tp['tp2_net']:.2f}%")
+                        st.caption(f"Est. Time: ~{tp['est_h']}h (Alt: ~{tp['est_hours_alt']}h)  |  {clean_cell(tp.get('note'))}")
 
         if auto_scan:
             time.sleep(900)
             st.rerun()
+
+    # محفوظ شدہ سگنلز سے جدول بنائیں (تاکہ Compact بٹن دبانے پر دوبارہ اسکین نہ کرنا پڑے)
+    if st.session_state.last_signals:
+        show_levels = btc_safe or override_btc
+        liquid_results = [r for r in st.session_state.last_signals if float(r.get('vol_ratio', 0) or 0) >= 1.0]
+        low_vol_results = [r for r in st.session_state.last_signals if float(r.get('vol_ratio', 0) or 0) < 1.0]
+
+        rows = []
+        for r in liquid_results:
+            allow_row = show_levels and (r['score'] >= 3 or r.get('is_momentum'))
+            entry_txt = clean_cell(fmt_price(r.get('entry'))) if allow_row else ("🔒 BTC Bearish" if not show_levels else "— (<3/5)")
+            sl_txt = f"{clean_cell(fmt_price(r.get('sl')))} (-{r.get('sl_pct', 0):.2f}%)" if allow_row else "—"
+            t1_txt = f"{clean_cell(fmt_price(r.get('tp1')))} (net +{r.get('tp1_net', 0):.2f}%)" if allow_row else "—"
+            t2_txt = f"{clean_cell(fmt_price(r.get('tp2')))} (net +{r.get('tp2_net', 0):.2f}%)" if allow_row else "—"
+
+            if compact_view:
+                rows.append({
+                    "Coin": clean_cell(r.get('symbol')),
+                    "Score": f"{r.get('score', 0)}/5 ({r.get('score_pts', '—')})",
+                    "Buy Entry": entry_txt,
+                    "SL": sl_txt,
+                    "T1": t1_txt,
+                    "T2": t2_txt,
+                })
+            else:
+                rows.append({
+                    "Coin & Tech Score": clean_cell(r.get('display')),
+                    "Tier & Trend (ADX)": clean_cell(r.get('cap')),
+                    "Buy Entry": entry_txt,
+                    "Stop-Loss (SL)": sl_txt,
+                    "Target 1 (T1)": f"{clean_cell(fmt_price(r.get('tp1')))} (price +{r.get('tp1_pct', 0):.2f}% | net +{r.get('tp1_net', 0):.2f}%)" if allow_row else "—",
+                    "Target 2 (T2)": f"{clean_cell(fmt_price(r.get('tp2')))} (price +{r.get('tp2_pct', 0):.2f}% | net +{r.get('tp2_net', 0):.2f}%)" if allow_row else "—",
+                    "Est. Time": f"~{r.get('est_h', '—')}h (Alt:{r.get('est_hours_alt', '—')}h)",
+                    "Timeframes [RSI(14)]": clean_cell(r.get('tf')),
+                    "Risk Protocol": clean_cell(r.get('note'))
+                })
+
+        if rows:
+            st.dataframe(pd.DataFrame(rows).fillna("—"), use_container_width=True, hide_index=True)
+
+        if low_vol_results:
+            with st.expander(f"👁️ Watch Only — کم والیم والے سیٹ اپس ({len(low_vol_results)})"):
+                st.caption("ان کوائنز کا 15 منٹ کا والیوم اوسط سے کم ہے، اس لیے انٹری اور ٹارگٹ قیمتیں چھپا دی گئی ہیں۔")
+                watch_rows = []
+                for r in low_vol_results:
+                    watch_rows.append({
+                        "Coin": clean_cell(r.get('symbol')),
+                        "Score": f"{r.get('score', 0)}/5 ({r.get('score_pts', '—')})",
+                        "Trend": clean_cell(r.get('cap')),
+                        "Vol Ratio": f"{r.get('vol_ratio', 0):.2f}x",
+                        "Timeframes [RSI(14)]": clean_cell(r.get('tf')),
+                        "Status": "Watch Only (Low Volume)"
+                    })
+                st.dataframe(pd.DataFrame(watch_rows).fillna("—"), use_container_width=True, hide_index=True)
+    elif not run_clicked:
+        st.info("لائیو مارکیٹ اسکین چلانے کے لیے اوپر بٹن دبائیں۔")
 
 with tab_sig:
     render_signal_view(st.session_state.last_signals)
@@ -222,7 +268,7 @@ with tab_perf:
     auto_df = all_df[all_df["source"].isin(["auto", "MOM"])].copy()
     if not auto_df.empty:
         st.dataframe(auto_df[["opened_at", "exchange", "source", "model_version", "override", "symbol", "tier",
-                              "score_pts", "t1_status", "t1_pnl_pct", "t2_status", "t2_pnl_pct"]],
+                              "score_pts", "t1_status", "t1_pnl_pct", "t2_status", "t2_pnl_pct"]].fillna("—"),
                      use_container_width=True, hide_index=True)
     else:
         st.info("ابھی کوئی آٹو سگنل ریکارڈ نہیں ہوا۔")
