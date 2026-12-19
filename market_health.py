@@ -1,7 +1,9 @@
 import pandas as pd
+from datetime import datetime, timezone
 
-MIN_ACTIVE_HOURS = 18   # پچھلے چوبیس گھنٹوں میں کم از کم اتنے گھنٹے ٹریڈنگ ہوئی ہو
-MAX_SAME_CLOSES = 3     # اس سے کم الگ بند قیمتیں ہوں تو قیمت جامد سمجھیں
+MIN_ACTIVE_HOURS = 18
+MAX_SAME_CLOSES = 3
+MAX_STALE_HOURS = 3.0
 
 def normalize_1h(df1h):
     """ایک گھنٹے کے بند کینڈلز کو مکمل گھنٹہ وار ٹائم لائن پر لاتا ہے۔"""
@@ -19,6 +21,17 @@ def dead_reason(df1h):
     norm = normalize_1h(df1h)
     if norm is None or norm.empty:
         return "inactive (0/24h)"
+
+    try:
+        last_ts = norm.index.max()
+        if last_ts.tzinfo is None:
+            last_ts = last_ts.replace(tzinfo=timezone.utc)
+        age_hours = (datetime.now(timezone.utc) - last_ts).total_seconds() / 3600.0
+        if age_hours > MAX_STALE_HOURS:
+            return f"delisted / stale ({int(age_hours)}h old)"
+    except Exception:
+        pass
+
     last = norm.tail(24)
     if len(last) < 24:
         return "new listing"
