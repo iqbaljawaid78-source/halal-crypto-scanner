@@ -17,16 +17,16 @@ def get_active_symbols(exch):
             if r.status_code == 200:
                 return {item['symbol'][:-4]: float(item['quoteVolume']) for item in r.json() if item['symbol'].endswith('USDT') and float(item['quoteVolume']) > 0}
         elif exch == "KuCoin":
-            u = "https://api." + "kucoin.com" + "/api/v1/market/allTickers"
+            u = "https://api." + "kucoin" + ".com/api/v1/market/allTickers"
             r = session.get(u, timeout=6)
             if r.status_code == 200:
                 tickers = r.json().get('data', {}).get('ticker', [])
                 return {t['symbol'][:-5]: float(t.get('volValue', 0)) for t in tickers if t['symbol'].endswith('-USDT') and float(t.get('volValue', 0)) > 0}
         elif exch == "MEXC":
-            u = "https://api." + "mexc.com" + "/api/v3/ticker/24hr"
+            u = "https://api." + "mexc" + ".com/api/v3/ticker/24hr"
             r = session.get(u, timeout=6)
             if r.status_code == 200:
-                return {item['symbol'][:-4]: float(item.get('quoteVolume', 0)) for item in r.json() if item['symbol'].endswith('USDT') and float(item.get('quoteVolume', 0)) > 0}
+                return {item['symbol'][:-4]: float(item.get('quoteVolume', 0)) for item in r.json() if item['symbol'].endswith('USDT') and float(item.get('quoteVolume']) > 0}
     except:
         pass
     return {}
@@ -47,7 +47,7 @@ def get_klines(symbol, interval, exch="Binance", limit=75):
             pass
     elif exch == "KuCoin":
         m = {"15m": "15min", "30m": "30min", "1h": "1hour", "4h": "4hour", "1d": "1day"}
-        u = "https://api." + "kucoin.com" + "/api/v1/market/candles"
+        u = "https://api." + "kucoin" + ".com/api/v1/market/candles"
         try:
             r = session.get(u, params={"type": m.get(interval, "15min"), "symbol": f"{s}-USDT"}, timeout=4)
             d = r.json().get("data", []) if r.status_code == 200 else []
@@ -62,7 +62,7 @@ def get_klines(symbol, interval, exch="Binance", limit=75):
             pass
     elif exch == "MEXC":
         m = {"15m": "15m", "30m": "30m", "1h": "60m", "4h": "4h", "1d": "1d"}
-        u = "https://api." + "mexc.com" + "/api/v3/klines"
+        u = "https://api." + "mexc" + ".com/api/v3/klines"
         try:
             r = session.get(u, params={"symbol": f"{s}USDT", "interval": m.get(interval, "15m"), "limit": limit}, timeout=4)
             if r.status_code == 200 and isinstance(r.json(), list) and len(r.json()) > 10:
@@ -106,7 +106,6 @@ def check_btc_guard(exch, btc_1h_df=None):
         return True, f"🟢 BULLISH | ADX {adx1:.1f}", df1
     return False, f"🔴 BEARISH | ADX {adx1:.1f}", df1
 def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol=0):
-    # سب سے پہلے 1h کینڈلز لے کر چیک کریں کہ مارکیٹ زندہ ہے یا جامد/مردہ
     df_1h = get_klines(coin, "1h", exch, 75)
     if df_1h is None or len(df_1h) < 15:
         return {"coin": coin, "symbol": coin, "dead": True, "dead_reason": "inactive (no 1h feed)"}
@@ -212,6 +211,7 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     now_sec = time.time()
     return {
         "coin": coin, "symbol": coin, "exchange": exch, "exch": exch, "dead": False,
+        "source": "MOM" if is_momentum else "auto",
         "tier": f"{score}/5", "score": score, "score_n": score, "score_pts": f"{pts:.1f} pts", "pct": pts,
         "q_vol": q_vol, "display": f"{coin} {score}/5 ({pts:.1f} pts)", "cap": combined_status,
         "btc_state": "BULLISH" if btc_safe else "BEARISH", "actionable": actionable, "good_rr": good_rr,
@@ -222,5 +222,6 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         "t2": tp2, "tp2": tp2, "tp2_pct": tp2_dist_pct, "tp2_net": t2_net * 100,
         "est_h": est_h, "est_hours": est_h, "est_hours_alt": est_h_alt,
         "qty": capital/live_entry, "tf": " | ".join(tf_details), "note": note,
-        "ts": now_sec, "model_version": MODEL_VERSION, "h1_closed": h1_closed
+        "ts": now_sec, "model_version": MODEL_VERSION, "h1_closed": h1_closed,
+        "m15_df": df_15, "rsi_15m": round(float(rsi15), 1)
     }
