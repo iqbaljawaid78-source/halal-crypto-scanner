@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 UA = {"User-Agent": "Mozilla/5.0"}
 STEP = timedelta(minutes=5)
+EVAL_VERSION = "v3-be"
 
 def _kline_req(symbol, exchange, interval, start_ms=None, limit=1000):
     ex = exchange.lower()
@@ -51,7 +52,7 @@ def _format_verdict(status, end_t, opened, est_h):
         return "", ""
     hit_h = round((end_t - opened).total_seconds() / 3600, 2)
     verdict = ""
-    if status in ("TP", "SL"):
+    if status in ("TP", "SL", "BE"):
         ratio = hit_h / est_h if est_h > 0 else 1.0
         verdict = (f"{ratio:.1f}x ✅ within" if ratio <= 1 else
                    f"{ratio:.1f}x ⚠️ late" if ratio <= 2 else
@@ -67,9 +68,9 @@ def evaluate(tr, candles, now, expiry_mult=3.0, min_hold_h=4.0, slip_pct=0.05):
     opened = datetime.fromisoformat(tr["opened_at"])
     deadline = opened + timedelta(hours=max(est_h * expiry_mult, min_hold_h))
 
-    # T1 ہٹ ہونے کے بعد SL خودکار طور پر بریک ایون (Entry + Fee) پر آ جائے گا
     be_sl = entry * (1 + (fee / 100.0))
     active_sl = orig_sl
+    be_armed = False
 
     hi = lo = last = entry
     used_count = 0
@@ -87,31 +88,37 @@ def evaluate(tr, candles, now, expiry_mult=3.0, min_hold_h=4.0, slip_pct=0.05):
         last_c_time = c["t"].strftime("%H:%M UTC")
         hi, lo, last = max(hi, c["h"]), min(lo, c["l"]), c["c"]
 
-        # 1. پہلے موجودہ فعال اسٹاپ لاس (SL یا Break-Even SL) چیک کریں
+        # 1. پہلے موجودہ فعال اسٹاپ لاس چیک کریں (اگر T1 ابھی تک نہیں لگا تو SL)
         if c["l"] <= active_sl:
-            # اگر بریک ایون SL ہٹ ہو تو سلپج کم لاگو کریں تاکہ خالص نقصان نہ ہو
-            exec_sl = active_sl if t1_status == "TP" else active_sl * (1 - slip_pct / 100)
+            exec_sl = active_sl * (1 - slip_pct / 100.0)
+            exit_lbl = "BE" if be_armed else "SL"
             if t1_status == "OPEN":
-                t1_status, t1_exit_p, t1_end_t = "SL", exec_sl, c["t"] + STEP
+                t1_status, t1_exit_p, t1_end_t = exit_lbl, exec_sl, c["t"] + STEP
             if t2_status == "OPEN":
-                t2_status, t2_exit_p, t2_end_t = "SL", exec_sl, c["t"] + STEP
+                t2_status, t2_exit_p, t2_end_t = exit_lbl, exec_sl, c["t"] + STEP
             break
 
-        # 2. T1 ٹارگٹ چیک کریں اور ہٹ ہوتے ہی SL کو Break-Even پر منتقل کریں
+        # 2. T1 ٹارگٹ چیک کریں؛ ہٹ ہوتے ہی بریک ایون فعال کریں اور اسی کینڈل پر بھی چیک کریں
         if t1_status == "OPEN" and c["h"] >= t1:
             t1_status, t1_exit_p, t1_end_t = "TP", t1, c["t"] + STEP
             if t2 > t1:
                 active_sl = max(active_sl, be_sl)
+                be_armed = True
+                # اسی کینڈل میں واپس بریک ایون لیول ٹچ ہونے کا قدامت پسند (Conservative) چیک
+                if c["l"] <= active_sl:
+                    exec_sl = active_sl * (1 - slip_pct / 100.0)
+                    t2_status, t2_exit_p, t2_end_t = "BE", exec_sl, c["t"] + STEP
+                    break
 
         # 3. T2 ٹارگٹ چیک کریں
         if t2_status == "OPEN" and c["h"] >= t2:
             t2_status, t2_exit_p, t2_end_t = "TP", t2, c["t"] + STEP
             break
 
-    # وقت پورا ہونے (Expiry) یا NO_DATA کی جانچ
     if (t1_status == "OPEN" or t2_status == "OPEN") and now >= deadline:
         if used_count == 0:
             return {
+                "eval_version": EVAL_VERSION,
                 "status": "NO_DATA", "closed_at": deadline.isoformat(),
                 "exit_price": "", "hit_hours": "",
                 "pnl_pct": "", "pnl_usdt": "",
@@ -139,6 +146,7 @@ def evaluate(tr, candles, now, expiry_mult=3.0, min_hold_h=4.0, slip_pct=0.05):
     overall_status = "OPEN" if (t1_status == "OPEN" or t2_status == "OPEN") else t2_status
 
     return {
+        "eval_version": EVAL_VERSION,
         "status": overall_status,
         "closed_at": t2_end_t.isoformat() if t2_end_t else (t1_end_t.isoformat() if t1_end_t else ""),
         "exit_price": px2,
@@ -155,3 +163,5 @@ def evaluate(tr, candles, now, expiry_mult=3.0, min_hold_h=4.0, slip_pct=0.05):
         "t2_status": t2_status, "t2_pnl_pct": net2,
         "t2_pnl_usdt": round(cap * net2 / 100, 3), "t2_hit_h": hit_h2, "t2_verdict": verd2,
     }
+
+
