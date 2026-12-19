@@ -12,6 +12,7 @@ import paper_store as ps
 import relative_strength as rs
 from rs_ui import render_rs_tab
 from market_health import normalize_1h
+from top_movers import render_top_movers_tab
 
 st.set_page_config(page_title="Shariah Quant Terminal", page_icon="◈", layout="wide")
 apply_theme()
@@ -81,8 +82,8 @@ if losses_today >= 2:
 
 render_kpis(btc_status, target_t1_net, target_t2_net, capital, losses_today)
 st.write("")
-tab_scan, tab_sig, tab_rs, tab_paper, tab_perf = st.tabs([
-    "▣ Live Market Scanner", "📋 Signals", "🧭 BTC-Independent Strength",
+tab_scan, tab_sig, tab_movers, tab_rs, tab_paper, tab_perf = st.tabs([
+    "▣ Live Market Scanner", "📋 Signals", "🚀 Top Movers", "🧭 BTC-Independent Strength",
     "🧪 Practice Trading", "▣ Signal Tracker & Win-Rate Audit"
 ])
 with tab_scan:
@@ -105,7 +106,6 @@ with tab_scan:
                 st.warning(f"💀 {search_coin.upper()} is inactive / frozen ({s_res['dead_reason']}).")
             else:
                 st.warning(f"Symbol '{search_coin.upper()}' unavailable on {exchange}.")
-
     st.divider()
     override_btc = False
     if not btc_safe:
@@ -182,6 +182,10 @@ with tab_scan:
 
 with tab_sig:
     render_signal_view(st.session_state.last_signals)
+
+with tab_movers:
+    watchlist_coins = [c.strip().upper() for c in coins_input.split(",") if c.strip()]
+    render_top_movers_tab(watchlist_coins, exchange_name=exchange, btc_bearish=(not btc_safe))
 
 with tab_rs:
     render_rs_tab(st.session_state.rs_results, st.session_state.last_signals, capital, total_fee * 100, override_btc)
