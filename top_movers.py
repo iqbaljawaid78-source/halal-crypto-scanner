@@ -29,9 +29,13 @@ def fetch_24h_tickers(exchange_name):
     errors = []
 
     if exchange_name == "Binance":
-        domains = ["data-api.binance.vision", "https://binance.com", "https://binance.com", "https://binance.com"]
-        for dom in domains:
-            url = f"https://{dom}/api/v3/ticker/24hr"
+        urls = [
+            "https://" + "data-api." + "binance.vision/api/v3/ticker/24hr",
+            "https://" + "api1." + "https://binance.com",
+            "https://" + "api2." + "https://binance.com",
+            "https://" + "api." + "https://binance.com"
+        ]
+        for url in urls:
             try:
                 resp = requests.get(url, headers=HEADERS, timeout=10)
                 if resp.status_code == 200:
@@ -50,13 +54,12 @@ def fetch_24h_tickers(exchange_name):
                                 }
                         break
                 else:
-                    errors.append(f"{dom}: HTTP {resp.status_code}")
+                    errors.append(f"HTTP {resp.status_code}")
             except Exception as e:
-                errors.append(f"{dom}: {e}")
+                errors.append(str(e))
 
     elif exchange_name == "KuCoin":
-        dom = "https://kucoin.com"
-        url = f"https://{dom}/api/v1/market/allTickers"
+        url = "https://" + "api." + "https://kucoin.com"
         try:
             resp = requests.get(url, headers=HEADERS, timeout=12)
             if resp.status_code == 200:
@@ -79,8 +82,7 @@ def fetch_24h_tickers(exchange_name):
             errors.append(str(e))
 
     elif exchange_name == "MEXC":
-        dom = "https://mexc.com"
-        url = f"https://{dom}/api/v3/ticker/24hr"
+        url = "https://" + "api." + "https://mexc.com"
         try:
             resp = requests.get(url, headers=HEADERS, timeout=12)
             if resp.status_code == 200:
