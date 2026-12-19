@@ -7,7 +7,7 @@ from market_health import dead_reason, normalize_1h
 
 session = requests.Session()
 session.headers.update({"User-Agent": "Mozilla/5.0"})
-MODEL_VERSION = "v2-closed-candles"
+MODEL_VERSION = "v3-20261219"
 
 def get_active_symbols(exch):
     try:
@@ -181,7 +181,6 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
 
     good_rr = rr_ok(live_entry, sl, tp1, total_fee * 100)
 
-    # 1. اسمارٹ بیئرش مارکیٹ فلٹر (کمزور بیئرش ٹریڈز روکنا)
     bearish_smart_ok = bool(
         (score >= 4) and (vol_ratio >= 2.0) and (adx1h >= 25.0) and (c1h > e20_1h) and wick_ok
     )
@@ -190,13 +189,11 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     else:
         actionable = bearish_smart_ok and good_rr
 
-    # 2. بلش مارکیٹ میں >2% رنر فلٹر
-    atr1h_pct = (atr1h / live_entry) * 100 if live_entry > 0 else 0.0
+    atr1h_pct = round((atr1h / live_entry) * 100, 3) if live_entry > 0 else 0.0
     is_bull_runner = bool(
         btc_safe and (c4h > e20_4h) and (c1d > e20_1d) and (adx1h >= 28.0) and (atr1h_pct >= 1.2) and (vol_ratio >= 1.5)
     )
 
-    # 3. مومنٹم سیٹ اپ اور بہتر R/R (SL زیادہ سے زیادہ 1.0% اور ٹارگٹ 1.2% خالص)
     is_momentum = bool(
         (65.0 <= rsi15 <= 80.0) and
         (65.0 <= rsi1h <= 80.0) and
@@ -205,20 +202,34 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         (c1h > e20_1h) and
         wick_ok
     )
-    mom_t1 = live_entry * (1 + 0.012 + total_fee)
+    # MOM (سابقہ اصول: SL زیادہ سے زیادہ 1.5%, ٹارگٹ 1.0% خالص)
+    mom_t1 = live_entry * (1 + 0.01 + total_fee)
+    # MOM2 (نیا اصول: SL زیادہ سے زیادہ 1.0%, ٹارگٹ 1.2% خالص)
+    mom2_sl = live_entry * (1 - min(sl_pct, 1.0) / 100.0)
+    mom2_t1 = live_entry * (1 + 0.012 + total_fee)
+
     mom_fresh_dist = round(abs(float(rsi15) - 65.0), 2) if is_momentum else 999.0
 
+    flag_list = []
+    if is_bull_runner:
+        flag_list.append("strong_trend")
+    if bearish_smart_ok:
+        flag_list.append("bear_smart")
+    if is_momentum and rsi15 <= 70.0:
+        flag_list.append("fresh_mom")
+    elif is_momentum:
+        flag_list.append("late_mom")
+    if low_vol:
+        flag_list.append("low_vol")
+    flags_str = ";".join(flag_list)
+
     if is_momentum:
-        # مومنٹم اسکیلپ کے لیے سخت 1.0% SL کیپ تاکہ 50% ون ریٹ پر بھی اچھا منافع ہو
-        if sl_pct > 1.0:
-            sl_pct = 1.0
-            sl = live_entry * (1 - 0.01)
         fresh_tag = "Fresh <70" if rsi15 <= 70.0 else "Late >70"
-        note = f"⚡ Momentum 1.2% ({fresh_tag}, RSI {rsi15:.0f}) | Tight SL 1.0%"
+        note = f"⚡ Momentum 1% ({fresh_tag}, RSI {rsi15:.0f})"
         combined_status = f"⚡ Momentum | {m_state}"
-    elif is_bull_runner:
-        note = "🚀 >2% Runner | Move SL to Entry at T1"
-        combined_status = f"🚀 >2% Runner | {m_state}"
+    elif is_bull_runner and score >= 3:
+        note = "Strong trend (unvalidated) | Move SL to Entry at T1"
+        combined_status = f"Strong trend (unvalidated) | {m_state}"
     elif not btc_safe and not bearish_smart_ok:
         note = "🛡️ Blocked by Smart Bearish Filter"
     elif not good_rr:
@@ -241,7 +252,8 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         "tier": f"{score}/5", "score": score, "score_n": score, "score_pts": f"{pts:.1f} pts", "pct": pts,
         "q_vol": q_vol, "display": f"{coin} {score}/5 ({pts:.1f} pts)", "cap": combined_status,
         "btc_state": "BULLISH" if btc_safe else "BEARISH", "actionable": actionable, "good_rr": good_rr,
-        "is_momentum": is_momentum, "mom_t1": mom_t1, "mom_fresh_dist": mom_fresh_dist,
+        "is_momentum": is_momentum, "mom_t1": mom_t1, "mom2_sl": mom2_sl, "mom2_t1": mom2_t1,
+        "mom_fresh_dist": mom_fresh_dist,
         "is_bull_runner": is_bull_runner, "bearish_smart_ok": bearish_smart_ok,
         "tf_ok": tf_ok, "vol_ratio": round(vol_ratio, 2), "fee_pct": round(total_fee * 100, 3),
         "entry": live_entry, "sl": sl, "sl_pct": sl_pct,
@@ -250,5 +262,6 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         "est_h": est_h, "est_hours": est_h, "est_hours_alt": est_h_alt,
         "qty": capital/live_entry, "tf": " | ".join(tf_details), "note": note,
         "ts": now_sec, "model_version": MODEL_VERSION, "h1_closed": h1_closed,
-        "m15_df": df_15, "rsi_15m": round(float(rsi15), 1)
+        "m15_df": df_15, "rsi_15m": round(float(rsi15), 1),
+        "adx_1h": round(float(adx1h), 1), "atr1h_pct": atr1h_pct, "flags": flags_str
     }
