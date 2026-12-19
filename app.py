@@ -192,7 +192,16 @@ with tab_sig:
 
 with tab_movers:
     watchlist_coins = [c.strip().upper() for c in coins_input.split(",") if c.strip()]
-    render_top_movers_tab(watchlist_coins, exchange_name=exchange, btc_bearish=(not btc_safe))
+    render_top_movers_tab(
+        watchlist_coins,
+        exchange_name=exchange,
+        btc_bearish=(not btc_safe),
+        last_signals=st.session_state.last_signals,
+        capital=capital,
+        fee_pct=total_fee * 100,
+        t1_net=target_t1_net,
+        t2_net=target_t2_net
+    )
 
 with tab_rs:
     render_rs_tab(st.session_state.rs_results, st.session_state.last_signals, capital, total_fee * 100, override_btc)
