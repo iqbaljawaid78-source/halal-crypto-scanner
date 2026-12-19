@@ -13,6 +13,7 @@ import relative_strength as rs
 from rs_ui import render_rs_tab
 from market_health import normalize_1h
 from top_movers import render_top_movers_tab
+from momentum_guard import apply_momentum_safeguards
 
 st.set_page_config(page_title="Shariah Quant Terminal", page_icon="◈", layout="wide")
 apply_theme()
@@ -93,6 +94,8 @@ with tab_scan:
         with st.spinner(f"Analyzing {search_coin.upper()}..."):
             s_res = analyze_coin(search_coin, exchange, btc_safe, total_fee, target_t1_net, target_t2_net, capital)
             if s_res and not s_res.get('dead'):
+                if s_res.get('is_momentum'):
+                    s_res = apply_momentum_safeguards(s_res, total_fee * 100, df_15m=s_res.get('m15_df'), rsi_15m=s_res.get('rsi_15m'))
                 with st.container(border=True):
                     st.markdown(f"#### {s_res['display']} — {s_res['cap']}")
                     st.caption(f"Timeframes [RSI(14)]: {s_res['tf']}")
@@ -123,8 +126,11 @@ with tab_scan:
             with ThreadPoolExecutor(max_workers=16) as ex:
                 futs = [ex.submit(analyze_coin, c, exchange, btc_safe, total_fee, target_t1_net, target_t2_net, capital, active_map.get(c, 0)) for c in scan_list]
                 for f in as_completed(futs):
-                    if f.result():
-                        results.append(f.result())
+                    res_item = f.result()
+                    if res_item:
+                        if res_item.get('is_momentum'):
+                            res_item = apply_momentum_safeguards(res_item, total_fee * 100, df_15m=res_item.get('m15_df'), rsi_15m=res_item.get('rsi_15m'))
+                        results.append(res_item)
 
         if results:
             dead_list = [r for r in results if r.get('dead')]
@@ -147,7 +153,8 @@ with tab_scan:
             if top_signals:
                 st.markdown("#### ◈ Actionable OCO Trade Setups")
                 for tp in top_signals:
-                    ps.add_trade(tp, capital, total_fee * 100, override_used=(not btc_safe), source="auto")
+                    sig_source = "MOM" if tp.get("is_momentum") else "auto"
+                    ps.add_trade(tp, capital, total_fee * 100, override_used=(not btc_safe), source=sig_source)
                     with st.container(border=True):
                         st.markdown(f"**{tp['display']}**  —  `{tp['cap']}`")
                         c_a, c_b, c_c, c_d = st.columns(4)
@@ -194,17 +201,18 @@ with tab_paper:
     render_paper_tab(st.session_state.last_signals, total_fee * 100, capital, override_btc)
 
 with tab_perf:
-    st.markdown("#### ▣ Signal Tracker (Auto-Logged Setups)")
+    st.markdown("#### ▣ Signal Tracker (Auto-Logged & MOM Setups)")
     if st.button("🔄 Audit Auto-Logged Signals Now", type="primary"):
-        n, errs = ps.refresh_open_trades(source_filter="auto")
-        st.success(f"Audited {n} auto-logged signals.")
-        for e in errs:
+        n1, errs1 = ps.refresh_open_trades(source_filter="auto")
+        n2, errs2 = ps.refresh_open_trades(source_filter="MOM")
+        st.success(f"Audited {n1 + n2} auto-logged signals (Regular: {n1}, MOM: {n2}).")
+        for e in (errs1 + errs2):
             st.warning(e)
 
     all_df = ps.load()
-    auto_df = all_df[all_df["source"] == "auto"].copy()
+    auto_df = all_df[all_df["source"].isin(["auto", "MOM"])].copy()
     if not auto_df.empty:
-        st.dataframe(auto_df[["opened_at", "exchange", "model_version", "override", "symbol", "tier",
+        st.dataframe(auto_df[["opened_at", "exchange", "source", "model_version", "override", "symbol", "tier",
                               "score_pts", "t1_status", "t1_pnl_pct", "t2_status", "t2_pnl_pct"]],
                      use_container_width=True, hide_index=True)
     else:
