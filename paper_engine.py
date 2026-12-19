@@ -8,7 +8,7 @@ def _kline_req(symbol, exchange, interval, start_ms=None, limit=1000):
     ex = exchange.lower()
     if "kucoin" in ex:
         m = {"5m": "5min", "1h": "1hour"}
-        url = "https://api." + "kucoin.com" + "/api/v1/market/candles"
+        url = "https://api." + "kucoin" + ".com/api/v1/market/candles"
         params = {"type": m.get(interval, "5min"), "symbol": f"{symbol}-USDT"}
         if start_ms:
             params["startAt"] = int(start_ms / 1000)
@@ -19,7 +19,7 @@ def _kline_req(symbol, exchange, interval, start_ms=None, limit=1000):
                 "o": float(k[1]), "c": float(k[2]), "h": float(k[3]), "l": float(k[4])} for k in raw]
     else:
         m = {"5m": "5m", "1h": "60m" if "mexc" in ex else "1h"}
-        url = ("https://api." + "mexc.com" + "/api/v3/klines" if "mexc" in ex
+        url = ("https://api." + "mexc" + ".com/api/v3/klines" if "mexc" in ex
                else "https://data-api." + "binance.vision" + "/api/v3/klines")
         params = {"symbol": f"{symbol}USDT", "interval": m.get(interval, interval), "limit": limit}
         if start_ms:
@@ -46,11 +46,37 @@ def diagnose_symbol(symbol, exchange):
             res[iv] = {"url": "Error", "status": str(e), "count": 0, "last_time": "None"}
     return res
 
-def _sim_single(entry, sl, tp, fee, cap, est_h, opened, deadline, candles, now, slip_pct):
+def _format_verdict(status, end_t, opened, est_h):
+    if not end_t:
+        return "", ""
+    hit_h = round((end_t - opened).total_seconds() / 3600, 2)
+    verdict = ""
+    if status in ("TP", "SL"):
+        ratio = hit_h / est_h if est_h > 0 else 1.0
+        verdict = (f"{ratio:.1f}x ✅ within" if ratio <= 1 else
+                   f"{ratio:.1f}x ⚠️ late" if ratio <= 2 else
+                   f"{ratio:.1f}x 🐢 very late")
+    return hit_h, verdict
+
+def evaluate(tr, candles, now, expiry_mult=3.0, min_hold_h=4.0, slip_pct=0.05):
+    entry, orig_sl = float(tr["entry"]), float(tr["sl"])
+    t1 = float(tr["t1"])
+    t2 = float(tr["t2"]) if tr.get("t2") else t1
+    fee, cap = float(tr["fee_pct"]), float(tr["capital"])
+    est_h = float(tr["est_hours"] or 2)
+    opened = datetime.fromisoformat(tr["opened_at"])
+    deadline = opened + timedelta(hours=max(est_h * expiry_mult, min_hold_h))
+
+    # T1 ہٹ ہونے کے بعد SL خودکار طور پر بریک ایون (Entry + Fee) پر آ جائے گا
+    be_sl = entry * (1 + (fee / 100.0))
+    active_sl = orig_sl
+
     hi = lo = last = entry
-    status, exit_p, end_t = "OPEN", None, None
     used_count = 0
     last_c_time = ""
+
+    t1_status, t1_exit_p, t1_end_t = "OPEN", None, None
+    t2_status, t2_exit_p, t2_end_t = "OPEN", None, None
 
     for c in candles:
         if c["t"] < opened:
@@ -60,14 +86,30 @@ def _sim_single(entry, sl, tp, fee, cap, est_h, opened, deadline, candles, now, 
         used_count += 1
         last_c_time = c["t"].strftime("%H:%M UTC")
         hi, lo, last = max(hi, c["h"]), min(lo, c["l"]), c["c"]
-        if c["l"] <= sl:
-            status, exit_p, end_t = "SL", sl * (1 - slip_pct / 100), c["t"] + STEP
-            break
-        if c["h"] >= tp:
-            status, exit_p, end_t = "TP", tp, c["t"] + STEP
+
+        # 1. پہلے موجودہ فعال اسٹاپ لاس (SL یا Break-Even SL) چیک کریں
+        if c["l"] <= active_sl:
+            # اگر بریک ایون SL ہٹ ہو تو سلپج کم لاگو کریں تاکہ خالص نقصان نہ ہو
+            exec_sl = active_sl if t1_status == "TP" else active_sl * (1 - slip_pct / 100)
+            if t1_status == "OPEN":
+                t1_status, t1_exit_p, t1_end_t = "SL", exec_sl, c["t"] + STEP
+            if t2_status == "OPEN":
+                t2_status, t2_exit_p, t2_end_t = "SL", exec_sl, c["t"] + STEP
             break
 
-    if status == "OPEN" and now >= deadline:
+        # 2. T1 ٹارگٹ چیک کریں اور ہٹ ہوتے ہی SL کو Break-Even پر منتقل کریں
+        if t1_status == "OPEN" and c["h"] >= t1:
+            t1_status, t1_exit_p, t1_end_t = "TP", t1, c["t"] + STEP
+            if t2 > t1:
+                active_sl = max(active_sl, be_sl)
+
+        # 3. T2 ٹارگٹ چیک کریں
+        if t2_status == "OPEN" and c["h"] >= t2:
+            t2_status, t2_exit_p, t2_end_t = "TP", t2, c["t"] + STEP
+            break
+
+    # وقت پورا ہونے (Expiry) یا NO_DATA کی جانچ
+    if (t1_status == "OPEN" or t2_status == "OPEN") and now >= deadline:
         if used_count == 0:
             return {
                 "status": "NO_DATA", "closed_at": deadline.isoformat(),
@@ -75,58 +117,41 @@ def _sim_single(entry, sl, tp, fee, cap, est_h, opened, deadline, candles, now, 
                 "pnl_pct": "", "pnl_usdt": "",
                 "runup_pct": "", "drawdown_pct": "",
                 "time_verdict": "No Data",
-                "candles_used": 0, "last_candle_time": ""
+                "candles_used": 0, "last_candle_time": "",
+                "t1_status": "NO_DATA", "t1_pnl_pct": "",
+                "t1_pnl_usdt": "", "t1_hit_h": "", "t1_verdict": "No Data",
+                "t2_status": "NO_DATA", "t2_pnl_pct": "",
+                "t2_pnl_usdt": "", "t2_hit_h": "", "t2_verdict": "No Data",
             }
-        status, exit_p, end_t = "EXPIRED", last, deadline
+        if t1_status == "OPEN":
+            t1_status, t1_exit_p, t1_end_t = "EXPIRED", last, deadline
+        if t2_status == "OPEN":
+            t2_status, t2_exit_p, t2_end_t = "EXPIRED", last, deadline
 
-    px = exit_p if exit_p is not None else last
-    net = (px / entry - 1) * 100 - fee
-    hit_h, verdict = "", ""
-    if end_t:
-        hit_h = round((end_t - opened).total_seconds() / 3600, 2)
-        if status in ("TP", "SL"):
-            ratio = hit_h / est_h if est_h > 0 else 1.0
-            verdict = (f"{ratio:.1f}x ✅ within" if ratio <= 1 else
-                       f"{ratio:.1f}x ⚠️ late" if ratio <= 2 else
-                       f"{ratio:.1f}x 🐢 very late")
-    return {
-        "status": status, "closed_at": end_t.isoformat() if end_t else "",
-        "exit_price": px, "hit_hours": hit_h,
-        "pnl_pct": round(net, 3), "pnl_usdt": round(cap * net / 100, 3),
-        "runup_pct": round((hi / entry - 1) * 100, 3),
-        "drawdown_pct": round((lo / entry - 1) * 100, 3),
-        "time_verdict": verdict,
-        "candles_used": used_count,
-        "last_candle_time": last_c_time
-    }
+    px1 = t1_exit_p if t1_exit_p is not None else last
+    net1 = round((px1 / entry - 1) * 100 - fee, 3)
+    hit_h1, verd1 = _format_verdict(t1_status, t1_end_t, opened, est_h * 0.7)
 
-def evaluate(tr, candles, now, expiry_mult=3.0, min_hold_h=4.0, slip_pct=0.05):
-    entry, sl = float(tr["entry"]), float(tr["sl"])
-    t1 = float(tr["t1"])
-    t2 = float(tr["t2"]) if tr.get("t2") else t1
-    fee, cap = float(tr["fee_pct"]), float(tr["capital"])
-    est_h = float(tr["est_hours"] or 2)
-    opened = datetime.fromisoformat(tr["opened_at"])
-    deadline = opened + timedelta(hours=max(est_h * expiry_mult, min_hold_h))
+    px2 = t2_exit_p if t2_exit_p is not None else last
+    net2 = round((px2 / entry - 1) * 100 - fee, 3)
+    hit_h2, verd2 = _format_verdict(t2_status, t2_end_t, opened, est_h)
 
-    r1 = _sim_single(entry, sl, t1, fee, cap, est_h * 0.7, opened, deadline, candles, now, slip_pct)
-    r2 = _sim_single(entry, sl, t2, fee, cap, est_h, opened, deadline, candles, now, slip_pct)
+    overall_status = "OPEN" if (t1_status == "OPEN" or t2_status == "OPEN") else t2_status
 
-    overall_status = "OPEN" if (r1["status"] == "OPEN" or r2["status"] == "OPEN") else r2["status"]
     return {
         "status": overall_status,
-        "closed_at": r2["closed_at"] or r1["closed_at"],
-        "exit_price": r2["exit_price"],
-        "hit_hours": r2["hit_hours"],
-        "pnl_pct": r2["pnl_pct"],
-        "pnl_usdt": r2["pnl_usdt"],
-        "runup_pct": r2["runup_pct"],
-        "drawdown_pct": r2["drawdown_pct"],
-        "time_verdict": r2["time_verdict"],
-        "candles_used": r2["candles_used"],
-        "last_candle_time": r2["last_candle_time"],
-        "t1_status": r1["status"], "t1_pnl_pct": r1["pnl_pct"],
-        "t1_pnl_usdt": r1["pnl_usdt"], "t1_hit_h": r1["hit_hours"], "t1_verdict": r1["time_verdict"],
-        "t2_status": r2["status"], "t2_pnl_pct": r2["pnl_pct"],
-        "t2_pnl_usdt": r2["pnl_usdt"], "t2_hit_h": r2["hit_hours"], "t2_verdict": r2["time_verdict"],
+        "closed_at": t2_end_t.isoformat() if t2_end_t else (t1_end_t.isoformat() if t1_end_t else ""),
+        "exit_price": px2,
+        "hit_hours": hit_h2,
+        "pnl_pct": net2,
+        "pnl_usdt": round(cap * net2 / 100, 3),
+        "runup_pct": round((hi / entry - 1) * 100, 3),
+        "drawdown_pct": round((lo / entry - 1) * 100, 3),
+        "time_verdict": verd2,
+        "candles_used": used_count,
+        "last_candle_time": last_c_time,
+        "t1_status": t1_status, "t1_pnl_pct": net1,
+        "t1_pnl_usdt": round(cap * net1 / 100, 3), "t1_hit_h": hit_h1, "t1_verdict": verd1,
+        "t2_status": t2_status, "t2_pnl_pct": net2,
+        "t2_pnl_usdt": round(cap * net2 / 100, 3), "t2_hit_h": hit_h2, "t2_verdict": verd2,
     }
