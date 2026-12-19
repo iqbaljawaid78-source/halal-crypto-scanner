@@ -123,4 +123,3 @@ def refresh_open_trades(source_filter=None):
             errors.append(f"{r['symbol']}: {e}")
     save(df)
     return done, errors
-
