@@ -87,7 +87,55 @@ def render_audit(closed_df):
         st.warning(f"منتخب کردہ دورانیے ({tf_choice}) میں کوئی بند ٹریڈ نہیں ملی۔")
         return
 
-    # 2. کیٹیگری کے لحاظ سے الگ الگ آڈٹ
+    # 2. مجموعی خلاصہ (Overall Summary)
+    st.markdown("##### 🏆 مجموعی خلاصہ (Overall Summary)")
+    overall = _calc_group_stats(df)
+    if overall:
+        c1, c2, c3, c4, c5 = st.columns(5)
+        c1.metric("Total Closed", overall["Trades"])
+        c2.metric("T1 Hit Rate", overall["T1 Win %"], f"{overall['T1 Hit']} / {overall['Trades']}")
+        c3.metric("Full TP Win Rate", overall["Full Win %"], f"{overall['TP (Full)']} TP | {overall['SL']} SL")
+        c4.metric("Net Profit / Loss", overall["Net PnL ($)"], f"Avg {overall['Avg PnL %']}")
+        c5.metric("Avg Duration", overall["Avg Hours"], f"Expired: {overall['Expired']}")
+
+    # 3. مجموعی TP / SL / Expired چارٹ اور کوائنز کے لحاظ سے چارٹ
+    st.markdown("##### 📊 مجموعی نتائج اور کوائنز کا چارٹ (TP / SL / Expired)")
+    ch_col1, ch_col2 = st.columns([1.2, 2.3])
+
+    with ch_col1:
+        st.caption("مجموعی TP / SL / Expired تعداد")
+        overall_counts = pd.DataFrame({
+            "Trades": [
+                int((df["status"] == "TP").sum()),
+                int((df["status"] == "SL").sum()),
+                int((df["status"] == "EXPIRED").sum())
+            ]
+        }, index=["TP", "SL", "EXPIRED"])
+        st.bar_chart(overall_counts, height=260)
+
+    with ch_col2:
+        st.caption("کوائنز کے لحاظ سے TP / SL / Expired چارٹ")
+        coin_groups = []
+        for sym, grp in df.groupby("symbol"):
+            tp_c = int((grp["status"] == "TP").sum())
+            sl_c = int((grp["status"] == "SL").sum())
+            ex_c = int((grp["status"] == "EXPIRED").sum())
+            pnl_s = pd.to_numeric(grp["pnl_usdt"], errors="coerce").fillna(0.0).sum()
+            coin_groups.append({
+                "Coin": sym,
+                "Total": len(grp),
+                "TP": tp_c,
+                "SL": sl_c,
+                "EXPIRED": ex_c,
+                "Net PnL ($)": round(pnl_s, 2)
+            })
+        coin_df = pd.DataFrame(coin_groups).sort_values(by=["Total", "TP"], ascending=False)
+        st.bar_chart(coin_df.set_index("Coin")[["TP", "SL", "EXPIRED"]], height=260)
+
+    with st.expander(f"🪙 کوائنز کے لحاظ سے مکمل جدول ({len(coin_df)} Coins)"):
+        st.dataframe(coin_df, use_container_width=True, hide_index=True)
+
+    # 4. کیٹیگری کے لحاظ سے الگ الگ آڈٹ
     st.markdown("##### 📂 کیٹیگری کے لحاظ سے کارکردگی (Category Breakdown)")
 
     src_col = df["source"].astype(str)
@@ -113,18 +161,7 @@ def render_audit(closed_df):
     if cat_rows:
         st.dataframe(pd.DataFrame(cat_rows), use_container_width=True, hide_index=True)
 
-    # 3. مجموعی خلاصہ (Overall Summary)
-    st.markdown("##### 🏆 مجموعی خلاصہ (Overall Summary)")
-    overall = _calc_group_stats(df)
-    if overall:
-        c1, c2, c3, c4, c5 = st.columns(5)
-        c1.metric("Total Closed", overall["Trades"])
-        c2.metric("T1 Hit Rate", overall["T1 Win %"], f"{overall['T1 Hit']} / {overall['Trades']}")
-        c3.metric("Full TP Win Rate", overall["Full Win %"], f"{overall['TP (Full)']} TP | {overall['SL']} SL")
-        c4.metric("Net Profit / Loss", overall["Net PnL ($)"], f"Avg {overall['Avg PnL %']}")
-        c5.metric("Avg Duration", overall["Avg Hours"], f"Expired: {overall['Expired']}")
-
-    # 4. بند ٹریڈز کی تفصیلی فہرست
+    # 5. بند ٹریڈز کی تفصیلی فہرست
     with st.expander(f"📜 بند ٹریڈز کا تفصیلی ریکارڈ ({len(df)})"):
         c_disp = pd.DataFrame(index=df.index)
         c_disp["symbol"] = df["symbol"]
