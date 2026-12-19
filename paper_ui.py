@@ -25,7 +25,6 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
             ok, msg = ps.add_trade(labels[pick], capital, fee_pct, override_used, source="main")
             (st.success if ok else st.warning)(msg)
 
-        # مومینٹم کوائنز کے لیے الگ پریکٹس ٹریڈ سیکشن
         mom_sigs = [s for s in signals if s.get("is_momentum")]
         if mom_sigs:
             st.markdown("#### ⚡ Momentum 1% Scalp Setups")
@@ -53,25 +52,28 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
     for c in NUM:
         df[c] = pd.to_numeric(df[c], errors="coerce")
 
-    open_ = df[df["status"] == "OPEN"].copy()
-    closed = df[df["status"].isin(["TP", "SL", "EXPIRED", "NO_DATA"])].copy()
+    # NO_DATA کو Open Trades سے الگ رکھیں
+    is_nodata_status = df["status"] == "NO_DATA"
+    open_all = df[df["status"] == "OPEN"].copy()
+    c_cnt_all = open_all["candles_used"].fillna(0).astype(int)
+    open_ = open_all[c_cnt_all > 0].copy()
+    nodata_open = open_all[c_cnt_all == 0].copy()
+    nodata_closed = df[is_nodata_status].copy()
+    closed = df[df["status"].isin(["TP", "SL", "EXPIRED"])].copy()
 
     st.markdown("#### ⏳ Open Trades")
     if open_.empty:
-        st.caption("اس وقت کوئی کھلا ٹریڈ موجود نہیں۔")
+        st.caption("اس وقت کوئی فعال کھلا ٹریڈ موجود نہیں۔")
     else:
         st.caption(LEGEND)
-        c_cnt = open_["candles_used"].fillna(0).astype(int)
-        no_data_mask = c_cnt == 0
-
         o_disp = pd.DataFrame(index=open_.index)
         o_disp["symbol"] = open_["symbol"]
-        o_disp["t1_status"] = ["NO_DATA" if nd else st_v for nd, st_v in zip(no_data_mask, open_["t1_status"])]
-        o_disp["t2_status"] = ["NO_DATA" if nd else st_v for nd, st_v in zip(no_data_mask, open_["t2_status"])]
-        o_disp["floating_%"] = [None if nd else v for nd, v in zip(no_data_mask, open_["pnl_pct"])]
-        o_disp["runup_%"] = [None if nd else v for nd, v in zip(no_data_mask, open_["runup_pct"])]
-        o_disp["drawdown_%"] = [None if nd else v for nd, v in zip(no_data_mask, open_["drawdown_pct"])]
-        o_disp["candles_used"] = c_cnt
+        o_disp["t1_status"] = open_["t1_status"]
+        o_disp["t2_status"] = open_["t2_status"]
+        o_disp["floating_%"] = open_["pnl_pct"]
+        o_disp["runup_%"] = open_["runup_pct"]
+        o_disp["drawdown_%"] = open_["drawdown_pct"]
+        o_disp["candles_used"] = open_["candles_used"].fillna(0).astype(int)
         for col in ["entry", "sl", "t1", "t2"]:
             o_disp[col] = _fmt_col(open_[col])
         o_disp["model_version"] = open_["model_version"].replace("", "—")
@@ -91,24 +93,29 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
         })
         st.dataframe(sty_o, use_container_width=True, hide_index=True)
 
-        zero_rows = open_[no_data_mask]
-        if not zero_rows.empty:
-            with st.expander("📡 صفر کینڈل والے کوائنز کی جانچ کریں"):
-                if st.button("Check Candle API Now", key="diag_btn"):
-                    diag_list = []
-                    for _, zr in zero_rows.iterrows():
-                        d_info = diagnose_symbol(zr["symbol"], zr["exchange"])
-                        for iv in ["5m", "1h"]:
-                            diag_list.append({
-                                "Coin": zr["symbol"],
-                                "Exchange": zr["exchange"],
-                                "Timeframe": iv,
-                                "HTTP Status": d_info[iv]["status"],
-                                "Candles Returned": d_info[iv]["count"],
-                                "Last Candle": d_info[iv]["last_time"],
-                                "Request URL": d_info[iv]["url"]
-                            })
-                    st.dataframe(pd.DataFrame(diag_list), use_container_width=True, hide_index=True)
+    # الگ سیکشن: NO_DATA والے ٹریڈز
+    nodata_all = pd.concat([nodata_open, nodata_closed], ignore_index=True)
+    if not nodata_all.empty:
+        with st.expander(f"📡 NO_DATA / Dead Feed Trades ({len(nodata_all)})"):
+            nd_disp = pd.DataFrame({
+                "symbol": nodata_all["symbol"],
+                "exchange": nodata_all["exchange"],
+                "status": ["NO_DATA"] * len(nodata_all),
+                "candles_used": [0] * len(nodata_all),
+                "opened_at": _local(nodata_all["opened_at"])
+            })
+            st.dataframe(style_trades(nd_disp, status_pnl=[("status", None)]), use_container_width=True, hide_index=True)
+            if st.button("Check Candle API Now", key="diag_btn"):
+                diag_list = []
+                for _, zr in nodata_all.iterrows():
+                    d_info = diagnose_symbol(zr["symbol"], zr["exchange"])
+                    for iv in ["5m", "1h"]:
+                        diag_list.append({
+                            "Coin": zr["symbol"], "Exchange": zr["exchange"], "Timeframe": iv,
+                            "HTTP Status": d_info[iv]["status"], "Candles": d_info[iv]["count"],
+                            "Last Candle": d_info[iv]["last_time"], "URL": d_info[iv]["url"]
+                        })
+                st.dataframe(pd.DataFrame(diag_list), use_container_width=True, hide_index=True)
 
     st.markdown("#### 📊 Audit")
     render_audit(closed)
