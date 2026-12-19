@@ -26,22 +26,29 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
             ok, msg = ps.add_trade(labels[pick], capital, fee_pct, override_used, source="main")
             (st.success if ok else st.warning)(msg)
 
+        # مومنٹم سگنلز کو RSI 65 کے بالکل قریب (Fresh Breakout) ترتیب سے رکھیں
         mom_sigs = [s for s in signals if s.get("is_momentum")]
         if mom_sigs:
-            st.markdown("#### ⚡ Momentum 1% Scalp Setups (`source='MOM'`)")
+            mom_sigs.sort(key=lambda x: (
+                float(x.get("rsi_15m", 99) or 99) > 70.0,
+                float(x.get("mom_fresh_dist", abs(float(x.get("rsi_15m", 99) or 99) - 65.0))),
+                -float(x.get("vol_ratio", 0) or 0)
+            ))
+            st.markdown("#### ⚡ Momentum 1% Scalp Setups (RSI 65 کے قریب تازہ بریک آؤٹ پہلے)")
             m_labels = {}
             for s in mom_sigs:
                 guarded = apply_momentum_safeguards(s, fee_pct, df_15m=s.get("m15_df"), rsi_15m=s.get("rsi_15m"))
+                r15 = guarded.get("rsi_15m")
+                r_badge = f"RSI {r15} ({'🟢 Fresh' if (r15 is not None and r15 <= 70) else '🚨 >70'})" if r15 is not None else "RSI —"
                 rr_txt = f"Net R/R {guarded.get('net_rr', 0)}x"
                 ema_txt = f"EMA20 {guarded.get('ema20_dist_pct', 0):+.2f}%"
-                m_labels[f"⚡ [MOM] {s['symbol']} · Vol {s['vol_ratio']}x · {rr_txt} · {ema_txt}"] = guarded
+                m_labels[f"⚡ {s['symbol']} · {r_badge} · Vol {s['vol_ratio']}x · {rr_txt} · {ema_txt}"] = guarded
 
             mc1, mc2 = st.columns([3.5, 1.5])
             mpick = mc1.selectbox("Select Momentum Coin", list(m_labels), key="pt_mom_pick")
             mc2.write("")
 
             selected_mom = m_labels[mpick]
-            # Momentum Safeguards میٹرکس اور وارننگز دکھائیں
             m_col1, m_col2, m_col3 = st.columns(3)
             m_col1.metric("Net R/R (After Fee)", f"{selected_mom.get('net_rr', 0)}x")
             m_col2.metric("15m EMA20 Distance", f"{selected_mom.get('ema20_dist_pct', 0):+.2f}%")
@@ -71,7 +78,6 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
     for c in NUM:
         df[c] = pd.to_numeric(df[c], errors="coerce")
 
-    # NO_DATA کو Open Trades سے الگ رکھیں
     is_nodata_status = df["status"] == "NO_DATA"
     open_all = df[df["status"] == "OPEN"].copy()
     c_cnt_all = open_all["candles_used"].fillna(0).astype(int)
@@ -113,7 +119,6 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
         })
         st.dataframe(sty_o, use_container_width=True, hide_index=True)
 
-    # الگ سیکشن: NO_DATA والے ٹریڈز
     nodata_all = pd.concat([nodata_open, nodata_closed], ignore_index=True)
     if not nodata_all.empty:
         with st.expander(f"📡 NO_DATA / Dead Feed Trades ({len(nodata_all)})"):
@@ -146,4 +151,3 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
     if up is not None and st.button("Restore now", key="pt_restore"):
         ps.save(pd.read_csv(up, dtype=str, keep_default_na=False))
         st.success("فائل کامیابی سے بحال ہو گئی ہے، اب صفحہ ریفریش کریں۔")
-
