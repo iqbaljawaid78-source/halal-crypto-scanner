@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import movers_enrich
 import paper_store as ps
-from engine import get_klines, calc_indicators_closed
+from engine import get_klines, calc_indicators_closed, MODEL_VERSION
 from market_health import dead_reason, normalize_1h
 from helpers import safe_sl
 
@@ -36,7 +36,7 @@ def format_mover_price(price):
 def fetch_24h_tickers(exchange_name):
     tickers = {}
     errors = []
-    fetched_pkt = datetime.now(PKT).strftime("%d %b %Y, %I:%M:%S %p PKT")
+    fetched_pkt = datetime.now(PKT).strftime("%d %b %Y, %I:%M:%S %p")
 
     if exchange_name == "Binance":
         b_urls = [
@@ -120,16 +120,17 @@ def fetch_24h_tickers(exchange_name):
 def fetch_1h_health_and_rsi(symbol, exchange_name):
     df1h = get_klines(symbol, "1h", exchange_name, 75)
     if df1h is None or len(df1h) < 35:
-        return "inactive (no 1h feed)", None, None
+        return "inactive (no 1h feed)", None, None, None
     h1_closed = normalize_1h(df1h.iloc[:-1])
     d_reason = dead_reason(h1_closed)
     if d_reason and d_reason != "new listing":
-        return d_reason, None, None
-    _, _, _, rsi1h, atr1h, _ = calc_indicators_closed(df1h)
-    return None, round(float(rsi1h), 1), float(atr1h)
+        return d_reason, None, None, None
+    _, _, _, rsi1h, atr1h, adx1h = calc_indicators_closed(df1h)
+    return None, round(float(rsi1h), 1), float(atr1h), round(float(adx1h), 1)
 def _build_top_trade_sig(row, exchange_name, fee_pct, t1_net, t2_net, btc_bearish):
     entry = float(row["price"])
     atr1h = row.get("atr1h") or (entry * 0.015)
+    atr1h_pct = round((atr1h / entry) * 100, 3) if entry > 0 else 0.0
     raw_sl = entry - (atr1h * 1.5)
     sl, _ = safe_sl(entry, raw_sl)
     fee_dec = fee_pct / 100.0
@@ -150,7 +151,11 @@ def _build_top_trade_sig(row, exchange_name, fee_pct, t1_net, t2_net, btc_bearis
         "tier": row.get("tier", "TOP"),
         "btc_state": "BEARISH" if btc_bearish else "BULLISH",
         "vol_ratio": "",
-        "model_version": "v2-closed-candles",
+        "flags": str(row.get("flags", "")).replace(" ", ";"),
+        "rsi_15m": "",
+        "adx_1h": row.get("adx_1h", ""),
+        "atr1h_pct": atr1h_pct,
+        "model_version": MODEL_VERSION,
     }
 
 def _render_mover_table_and_actions(df_sub, tab_key, exchange_name, capital, fee_pct, t1_net, t2_net, btc_bearish, allow_risky):
@@ -168,7 +173,7 @@ def _render_mover_table_and_actions(df_sub, tab_key, exchange_name, capital, fee
 
     st.dataframe(disp, use_container_width=True, hide_index=True)
 
-    st.markdown("##### 🎯 پریکٹس ٹریڈ شروع کریں (`source='TOP'`)")
+    st.markdown("##### 🎯 پریکٹس ٹریڈ شروع کریں")
     for idx, r in df_sub.iterrows():
         raw_flags = str(r.get("flags", ""))
         is_risky = any(f in raw_flags for f in ("thin", "spike-fade", "extended"))
@@ -176,7 +181,7 @@ def _render_mover_table_and_actions(df_sub, tab_key, exchange_name, capital, fee
 
         c1, c2, c3 = st.columns([3.2, 2.3, 1.5])
         c1.write(f"**{r['symbol']}** · {format_mover_price(r['price'])} · `{r['chg24']:+.2f}%` · اسکور: {r['main_score']}")
-        c2.caption(f"فلیگز: `{raw_flags if raw_flags else 'کوئی نہیں'}` | RSI(1h): `{r['rsi_1h'] if pd.notnull(r['rsi_1h']) else '—'}`")
+        c2.caption(f"نشان: `{raw_flags if raw_flags else 'کوئی نہیں'}` | RSI(1h): `{r['rsi_1h'] if pd.notnull(r['rsi_1h']) else '—'}`")
         if c3.button("▶ Start practice trade", key=f"top_pt_{tab_key}_{r['symbol']}", disabled=blocked, use_container_width=True):
             sig = _build_top_trade_sig(r, exchange_name, fee_pct, t1_net, t2_net, btc_bearish)
             ok, msg = ps.add_trade(sig, capital, fee_pct, override_used=btc_bearish, source="TOP")
@@ -186,7 +191,7 @@ def render_top_movers_tab(halal_coins, exchange_name="Binance", btc_bearish=Fals
     st.subheader(f"🚀 Top Movers — {exchange_name}")
 
     if btc_bearish:
-        st.warning("⚠️ **BTC Guard الرٹ:** بٹ کوائن اس وقت بیئرش ہے، اس لیے بریک آؤٹ فیل ہونے کا خطرہ زیادہ ہے۔")
+        st.warning("⚠️ مارکیٹ کمزور ہے، اس لیے بریک آؤٹ ناکام ہونے کا خطرہ زیادہ ہے۔")
 
     c_btn, c_vol, c_time = st.columns([1.2, 2.5, 2.3])
     with c_btn:
@@ -200,7 +205,7 @@ def render_top_movers_tab(halal_coins, exchange_name="Binance", btc_bearish=Fals
         all_tickers, errors, fetched_pkt = fetch_24h_tickers(exchange_name)
 
     with c_time:
-        st.caption(f"🕒 ڈیٹا ریفریش (پاکستان وقت): **{fetched_pkt}**")
+        st.caption(f"🕒 آخری ریفریش (پاکستان وقت): **{fetched_pkt}**")
 
     if not all_tickers:
         st.warning("اس وقت ایکسچینج سے ڈیٹا موصول نہیں ہو سکا۔ ریفریش بٹن دبائیں۔")
@@ -236,7 +241,6 @@ def render_top_movers_tab(halal_coins, exchange_name="Binance", btc_bearish=Fals
     else:
         enriched_my = movers_enrich.enrich(my_raw, btc_chg24, min_vol=min_vol)
 
-        # ٹاپ گینرز اور زیادہ والیوم کے امیدواروں پر 1h RSI اور dead_reason چیک کریں
         by_gain = sorted(enriched_my, key=lambda x: x["chg24"], reverse=True)[:15]
         by_vol = sorted(enriched_my, key=lambda x: x["vol_usdt"], reverse=True)[:15]
         cand_syms = list({r["symbol"] for r in (by_gain + by_vol)})
@@ -249,16 +253,17 @@ def render_top_movers_tab(halal_coins, exchange_name="Binance", btc_bearish=Fals
                 try:
                     health_map[s] = f.result()
                 except Exception:
-                    health_map[s] = (None, None, None)
+                    health_map[s] = (None, None, None, None)
 
         final_rows = []
         for r in enriched_my:
             sym = r["symbol"]
-            d_reason, rsi_1h, atr_1h = health_map.get(sym, (None, None, None))
+            d_reason, rsi_1h, atr_1h, adx_1h = health_map.get(sym, (None, None, None, None))
             if d_reason:
                 continue
             r["rsi_1h"] = rsi_1h
             r["atr1h"] = atr_1h
+            r["adx_1h"] = adx_1h
             if rsi_1h is not None and rsi_1h > 70:
                 r["flags"] = (r["flags"] + " hot").strip()
 
@@ -278,7 +283,7 @@ def render_top_movers_tab(halal_coins, exchange_name="Binance", btc_bearish=Fals
         if final_rows:
             df_my = pd.DataFrame(final_rows)
             allow_risky = st.checkbox(
-                "⚠️ خطرناک فلیگز (thin, spike-fade, extended) والے کوائنز پر پریکٹس ٹریڈ کی اجازت دیں",
+                "⚠️ خطرے کے نشان والے کوائنز پر پریکٹس ٹریڈ کی اجازت دیں",
                 value=False,
                 key="tm_allow_risky"
             )
