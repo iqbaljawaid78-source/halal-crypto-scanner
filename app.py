@@ -11,6 +11,7 @@ from paper_ui import render_paper_tab
 import paper_store as ps
 import relative_strength as rs
 from rs_ui import render_rs_tab
+from market_health import normalize_1h
 
 st.set_page_config(page_title="Shariah Quant Terminal", page_icon="◈", layout="wide")
 apply_theme()
@@ -90,7 +91,7 @@ with tab_scan:
     if sc2.button("Analyze Symbol", use_container_width=True) and search_coin.strip():
         with st.spinner(f"Analyzing {search_coin.upper()}..."):
             s_res = analyze_coin(search_coin, exchange, btc_safe, total_fee, target_t1_net, target_t2_net, capital)
-            if s_res:
+            if s_res and not s_res.get('dead'):
                 with st.container(border=True):
                     st.markdown(f"#### {s_res['display']} — {s_res['cap']}")
                     st.caption(f"Timeframes [RSI(14)]: {s_res['tf']}")
@@ -100,6 +101,8 @@ with tab_scan:
                     m3.metric("Target 1 (T1)", fmt_price(s_res['tp1']), f"price +{s_res['tp1_pct']:.2f}% | net +{s_res['tp1_net']:.2f}%")
                     m4.metric("Target 2 (T2)", fmt_price(s_res['tp2']), f"price +{s_res['tp2_pct']:.2f}% | net +{s_res['tp2_net']:.2f}%")
                     st.caption(f"Est. Time: ~{s_res['est_h']}h (Alt: ~{s_res['est_hours_alt']}h)  |  Protocol: {s_res['note']}")
+            elif s_res and s_res.get('dead'):
+                st.warning(f"💀 {search_coin.upper()} is inactive / frozen ({s_res['dead_reason']}).")
             else:
                 st.warning(f"Symbol '{search_coin.upper()}' unavailable on {exchange}.")
 
@@ -124,17 +127,23 @@ with tab_scan:
                         results.append(f.result())
 
         if results:
-            results.sort(key=lambda x: (x.get('is_momentum', False), x['score'], x['pct'], x['q_vol']), reverse=True)
-            st.session_state.last_signals = results
+            dead_list = [r for r in results if r.get('dead')]
+            live_results = [r for r in results if not r.get('dead')]
+            live_results.sort(key=lambda x: (x.get('is_momentum', False), x['score'], x['pct'], x['q_vol']), reverse=True)
+            st.session_state.last_signals = live_results
 
             if btc_1h_df is not None and len(btc_1h_df) >= 61:
-                btc_closed = btc_1h_df.iloc[:-1][['close', 'vol']].rename(columns={'vol': 'volume'})
-                coin_frames = {r['symbol']: r['h1_closed'] for r in results if 'h1_closed' in r and len(r['h1_closed']) >= 60}
+                btc_closed = normalize_1h(btc_1h_df.iloc[:-1])
+                coin_frames = {r['symbol']: r['h1_closed'] for r in live_results if 'h1_closed' in r and len(r['h1_closed']) >= 60}
                 st.session_state.rs_results = rs.scan(coin_frames, btc_closed)
 
-            st.success(f"Completed: {len(results)} liquid pairs scanned in {round(time.time()-t0, 2)}s (v2 Closed-Candles)")
+            st.success(f"Completed: {len(live_results)} active pairs scanned in {round(time.time()-t0, 2)}s (Dead/Frozen excluded: {len(dead_list)})")
 
-            top_signals = [r for r in results if r['actionable'] and (btc_safe or override_btc)]
+            if dead_list:
+                with st.expander(f"💀 Dead / Inactive Markets ({len(dead_list)})"):
+                    st.dataframe(pd.DataFrame([{"Coin": d['symbol'], "Reason": d['dead_reason']} for d in dead_list]), use_container_width=True, hide_index=True)
+
+            top_signals = [r for r in live_results if r['actionable'] and (btc_safe or override_btc)]
             if top_signals:
                 st.markdown("#### ◈ Actionable OCO Trade Setups")
                 for tp in top_signals:
@@ -150,7 +159,7 @@ with tab_scan:
 
             show_levels = btc_safe or override_btc
             rows = []
-            for r in results:
+            for r in live_results:
                 allow_row = show_levels and (r['score'] >= 3 or r.get('is_momentum'))
                 rows.append({
                     "Coin & Tech Score": r['display'],
