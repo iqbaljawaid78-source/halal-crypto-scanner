@@ -26,7 +26,7 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
             ok, msg = ps.add_trade(labels[pick], capital, fee_pct, override_used, source="main")
             (st.success if ok else st.warning)(msg)
 
-        # مومنٹم سگنلز کو RSI 65 کے بالکل قریب (Fresh Breakout) ترتیب سے رکھیں
+        st.markdown("#### ⚡ Momentum 1% Scalp Setups (RSI 65 کے قریب تازہ بریک آؤٹ پہلے)")
         mom_sigs = [s for s in signals if s.get("is_momentum")]
         if mom_sigs:
             mom_sigs.sort(key=lambda x: (
@@ -34,7 +34,6 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
                 float(x.get("mom_fresh_dist", abs(float(x.get("rsi_15m", 99) or 99) - 65.0))),
                 -float(x.get("vol_ratio", 0) or 0)
             ))
-            st.markdown("#### ⚡ Momentum 1% Scalp Setups (RSI 65 کے قریب تازہ بریک آؤٹ پہلے)")
             m_labels = {}
             for s in mom_sigs:
                 guarded = apply_momentum_safeguards(s, fee_pct, df_15m=s.get("m15_df"), rsi_15m=s.get("rsi_15m"))
@@ -64,6 +63,8 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
                 msig["t2"] = msig.get("mom_t1", msig.get("t2"))
                 ok, msg = ps.add_trade(msig, capital, fee_pct, override_used, source="MOM")
                 (st.success if ok else st.warning)(msg)
+        else:
+            st.caption("ℹ️ اس وقت کسی کوائن میں 2x والیوم کے ساتھ مومنٹم بریک آؤٹ (RSI 65–80) موجود نہیں ہے۔ تازہ سگنلز کے لیے لائیو اسکینر چلائیں۔")
     else:
         st.info("پہلے لائیو اسکینر میں اسکین چلائیں، پھر یہاں سگنل چنیں۔")
 
@@ -151,3 +152,4 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
     if up is not None and st.button("Restore now", key="pt_restore"):
         ps.save(pd.read_csv(up, dtype=str, keep_default_na=False))
         st.success("فائل کامیابی سے بحال ہو گئی ہے، اب صفحہ ریفریش کریں۔")
+
