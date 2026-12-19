@@ -26,7 +26,7 @@ def get_active_symbols(exch):
             u = "https://api." + "mexc" + ".com/api/v3/ticker/24hr"
             r = session.get(u, timeout=6)
             if r.status_code == 200:
-                return {item['symbol'][:-4]: float(item.get('quoteVolume', 0)) for item in r.json() if item['symbol'].endswith('USDT') and float(item.get('quoteVolume']) > 0}
+                return {item['symbol'][:-4]: float(item.get('quoteVolume', 0)) for item in r.json() if item['symbol'].endswith('USDT') and float(item['quoteVolume']) > 0}
     except:
         pass
     return {}
