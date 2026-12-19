@@ -1,9 +1,12 @@
 import streamlit as st
 import pandas as pd
 import requests
-from concurrent.futures import ThreadPoolExecutor
 
-# اعشاریہ (Decimals) درست دکھانے کے لیے ہیلپر فنکشن
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+    "Accept": "application/json"
+}
+
 def format_mover_price(price):
     try:
         p = float(price)
@@ -20,32 +23,47 @@ def format_mover_price(price):
     except:
         return str(price)
 
-# ایکسچینج سے 24 گھنٹے کا مارکیٹ ڈیٹا لانے کا فنکشن
 @st.cache_data(ttl=60)
 def fetch_24h_tickers(exchange_name):
     tickers = {}
-    try:
-        if exchange_name == "Binance":
-            url = "https://binance.com"
-            resp = requests.get(url, timeout=10)
-            if resp.status_code == 200:
-                for item in resp.json():
-                    sym = item.get("symbol", "")
-                    if sym.endswith("USDT"):
-                        coin = sym.replace("USDT", "")
-                        tickers[coin] = {
-                            "price": float(item.get("lastPrice", 0)),
-                            "change_pct": float(item.get("priceChangePercent", 0)),
-                            "volume_usdt": float(item.get("quoteVolume", 0)),
-                            "high": float(item.get("highPrice", 0)),
-                            "low": float(item.get("lowPrice", 0)),
-                        }
+    errors = []
 
-        elif exchange_name == "KuCoin":
+    if exchange_name == "Binance":
+        urls = [
+            "https://binance.vision",
+            "https://binance.com",
+            "https://binance.com",
+            "https://binance.com",
+            "https://binance.com"
+        ]
+        for url in urls:
+            try:
+                resp = requests.get(url, headers=HEADERS, timeout=10)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    if isinstance(data, list) and len(data) > 0:
+                        for item in data:
+                            sym = item.get("symbol", "")
+                            if sym.endswith("USDT"):
+                                coin = sym.replace("USDT", "")
+                                tickers[coin] = {
+                                    "price": float(item.get("lastPrice", 0) or 0),
+                                    "change_pct": float(item.get("priceChangePercent", 0) or 0),
+                                    "volume_usdt": float(item.get("quoteVolume", 0) or 0),
+                                    "high": float(item.get("highPrice", 0) or 0),
+                                    "low": float(item.get("lowPrice", 0) or 0),
+                                }
+                        break
+            except Exception as e:
+                errors.append(str(e))
+
+    elif exchange_name == "KuCoin":
+        try:
             url = "https://kucoin.com"
-            resp = requests.get(url, timeout=10)
+            resp = requests.get(url, headers=HEADERS, timeout=12)
             if resp.status_code == 200:
-                data = resp.json().get("data", {}).get("ticker", [])
+                raw = resp.json()
+                data = raw.get("data", {}).get("ticker", [])
                 for item in data:
                     sym = item.get("symbol", "")
                     if sym.endswith("-USDT"):
@@ -57,28 +75,38 @@ def fetch_24h_tickers(exchange_name):
                             "high": float(item.get("high", 0) or 0),
                             "low": float(item.get("low", 0) or 0),
                         }
+            else:
+                errors.append(f"HTTP {resp.status_code}")
+        except Exception as e:
+            errors.append(str(e))
 
-        elif exchange_name == "MEXC":
+    elif exchange_name == "MEXC":
+        try:
             url = "https://mexc.com"
-            resp = requests.get(url, timeout=10)
+            resp = requests.get(url, headers=HEADERS, timeout=12)
             if resp.status_code == 200:
-                for item in resp.json():
+                data = resp.json()
+                for item in data:
                     sym = item.get("symbol", "")
                     if sym.endswith("USDT"):
                         coin = sym.replace("USDT", "")
+                        pct = float(item.get("priceChangePercent", 0) or 0)
+                        if abs(pct) < 1:
+                            pct = pct * 100
                         tickers[coin] = {
                             "price": float(item.get("lastPrice", 0) or 0),
-                            "change_pct": float(item.get("priceChangePercent", 0) or 0) * 100,
+                            "change_pct": pct,
                             "volume_usdt": float(item.get("quoteVolume", 0) or 0),
                             "high": float(item.get("highPrice", 0) or 0),
                             "low": float(item.get("lowPrice", 0) or 0),
                         }
-    except Exception as e:
-        st.error(f"{exchange_name} ڈیٹا لوڈ کرنے میں خرابی: {e}")
+            else:
+                errors.append(f"HTTP {resp.status_code}")
+        except Exception as e:
+            errors.append(str(e))
 
-    return tickers
+    return tickers, errors
 
-# Top Movers ٹیب کا مین رینڈر فنکشن
 def render_top_movers_tab(halal_coins, exchange_name="Binance", btc_bearish=False):
     st.subheader(f"🚀 Top Movers — {exchange_name} (حلال کوائنز)")
 
@@ -93,13 +121,14 @@ def render_top_movers_tab(halal_coins, exchange_name="Binance", btc_bearish=Fals
         st.caption("یہ فہرست صرف آپ کی منظور شدہ حلال کوائنز لسٹ میں سے 24 گھنٹے کی کارکردگی دکھاتی ہے۔")
 
     with st.spinner(f"{exchange_name} سے لائیو قیمتیں اور والیوم حاصل کیا جا رہا ہے..."):
-        all_tickers = fetch_24h_tickers(exchange_name)
+        all_tickers, errors = fetch_24h_tickers(exchange_name)
 
     if not all_tickers:
-        st.info("اس وقت ایکسچینج سے ڈیٹا موصول نہیں ہو سکا۔ دوبارہ کوشش کریں۔")
+        st.warning("اس وقت ایکسچینج سے ڈیٹا موصول نہیں ہو سکا۔ نیچے موجود ریفریش بٹن دبائیں۔")
+        if errors:
+            st.caption(f"تکنیکی تفصیل: {errors[0]}")
         return
 
-    # صرف حلال کوائنز کو فلٹر کریں
     clean_coins = [c.strip().upper().replace("USDT", "").replace("/USDT", "") for c in halal_coins]
     rows = []
 
@@ -109,7 +138,6 @@ def render_top_movers_tab(halal_coins, exchange_name="Binance", btc_bearish=Fals
             if d["price"] > 0 and d["volume_usdt"] > 0:
                 rows.append({
                     "Coin": coin,
-                    "Price_Raw": d["price"],
                     "Price": format_mover_price(d["price"]),
                     "24h Change %": round(d["change_pct"], 2),
                     "24h Volume (USDT)": round(d["volume_usdt"], 0),
@@ -123,7 +151,6 @@ def render_top_movers_tab(halal_coins, exchange_name="Binance", btc_bearish=Fals
 
     df = pd.DataFrame(rows)
 
-    # دو حصوں میں تقسیم: Top Gainers اور Top Volume
     tab_gainers, tab_volume = st.tabs(["📈 ٹاپ گینرز (Top Gainers)", "📊 زیادہ والیوم (High Volume)"])
 
     with tab_gainers:
