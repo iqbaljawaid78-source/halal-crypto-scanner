@@ -21,24 +21,29 @@ def _calc_group_stats(sub_df):
     if total == 0:
         return None
     tp_cnt = int((sub_df["status"] == "TP").sum())
+    be_cnt = int((sub_df["status"] == "BE").sum())
     sl_cnt = int((sub_df["status"] == "SL").sum())
     exp_cnt = int((sub_df["status"] == "EXPIRED").sum())
     t1_hits = int((sub_df["t1_status"] == "TP").sum())
 
-    win_rate = (tp_cnt / total) * 100
+    resolved_denom = tp_cnt + sl_cnt
+    win_resolved = (tp_cnt / resolved_denom * 100) if resolved_denom > 0 else 0.0
+    win_all_non = (tp_cnt / total) * 100
     t1_rate = (t1_hits / total) * 100
+
     net_usdt = pd.to_numeric(sub_df["pnl_usdt"], errors="coerce").fillna(0.0).sum()
     avg_pnl = pd.to_numeric(sub_df["pnl_pct"], errors="coerce").fillna(0.0).mean()
     avg_h = pd.to_numeric(sub_df["hit_hours"], errors="coerce").dropna().mean()
 
     return {
         "Trades": total,
-        "TP (Full)": tp_cnt,
-        "T1 Hit": t1_hits,
+        "TP": tp_cnt,
+        "BE": be_cnt,
         "SL": sl_cnt,
         "Expired": exp_cnt,
-        "T1 Win %": f"{t1_rate:.1f}%",
-        "Full Win %": f"{win_rate:.1f}%",
+        "T1 Hit %": f"{t1_rate:.1f}%",
+        "Win % (TP vs SL)": f"{win_resolved:.1f}%",
+        "Win % (Incl. Exp/BE)": f"{win_all_non:.1f}%",
         "Net PnL ($)": f"${net_usdt:+.2f}",
         "Avg PnL %": f"{avg_pnl:+.2f}%",
         "Avg Hours": f"{avg_h:.1f}h" if pd.notnull(avg_h) else "—"
@@ -51,14 +56,29 @@ def render_audit(closed_df):
 
     df = closed_df.copy()
 
-    # 1. ٹائم فریم فلٹر (1 دن، 7 دن، 30 دن، All)
-    tf_choice = st.radio(
-        "📅 آڈٹ کا دورانیہ منتخب کریں:",
-        ["1 دن (24h)", "7 دن (1W)", "30 دن (1M)", "All (مکمل)"],
-        index=3,
-        horizontal=True,
-        key="audit_tf_filter"
-    )
+    # 1. ماڈل ورژن فلٹر (کبھی مختلف ورژنز کو خاموشی سے نہ ملائیں)
+    versions = sorted([v for v in df["model_version"].astype(str).unique() if v.strip()], reverse=True)
+    if not versions:
+        versions = ["unknown"]
+
+    f_col1, f_col2 = st.columns([2, 3])
+    with f_col1:
+        ver_choice = st.selectbox(
+            "🧬 Model Version (الگ آڈٹ):",
+            versions,
+            index=0,
+            key="audit_model_ver_filter"
+        )
+    with f_col2:
+        tf_choice = st.radio(
+            "📅 دورانیہ منتخب کریں:",
+            ["1 دن (24h)", "7 دن (1W)", "30 دن (1M)", "All (مکمل)"],
+            index=3,
+            horizontal=True,
+            key="audit_tf_filter"
+        )
+
+    df = df[df["model_version"].astype(str) == ver_choice].copy()
 
     now = datetime.now(timezone.utc)
     cutoff_map = {
@@ -84,40 +104,40 @@ def render_audit(closed_df):
         df = df.loc[keep_idx].copy()
 
     if df.empty:
-        st.warning(f"منتخب کردہ دورانیے ({tf_choice}) میں کوئی بند ٹریڈ نہیں ملی۔")
+        st.warning(f"منتخب کردہ ورژن (`{ver_choice}`) اور دورانیے ({tf_choice}) میں کوئی بند ٹریڈ نہیں ملی۔")
         return
 
-    # 2. مجموعی خلاصہ (Overall Summary)
-    st.markdown("##### 🏆 مجموعی خلاصہ (Overall Summary)")
+    # 2. مجموعی خلاصہ (Overall Summary — دوہرا ون ریٹ)
+    st.markdown(f"##### 🏆 مجموعی خلاصہ — `{ver_choice}`")
     overall = _calc_group_stats(df)
     if overall:
-        c1, c2, c3, c4, c5 = st.columns(5)
-        c1.metric("Total Closed", overall["Trades"])
-        c2.metric("T1 Hit Rate", overall["T1 Win %"], f"{overall['T1 Hit']} / {overall['Trades']}")
-        c3.metric("Full TP Win Rate", overall["Full Win %"], f"{overall['TP (Full)']} TP | {overall['SL']} SL")
-        c4.metric("Net Profit / Loss", overall["Net PnL ($)"], f"Avg {overall['Avg PnL %']}")
-        c5.metric("Avg Duration", overall["Avg Hours"], f"Expired: {overall['Expired']}")
+        c1, c2, c3, c4, c5, c6 = st.columns(6)
+        c1.metric("Total Closed", overall["Trades"], f"BE: {overall['BE']} | Exp: {overall['Expired']}")
+        c2.metric("Win Rate (TP vs SL)", overall["Win % (TP vs SL)"], f"{overall['TP']} TP / {overall['TP'] + overall['SL']} resolved")
+        c3.metric("Win Rate (Incl. Exp)", overall["Win % (Incl. Exp/BE)"], f"{overall['TP']} / {overall['Trades']} total")
+        c4.metric("T1 Hit Rate", overall["T1 Hit %"])
+        c5.metric("Net Profit / Loss", overall["Net PnL ($)"], f"Avg {overall['Avg PnL %']}")
+        c6.metric("Avg Duration", overall["Avg Hours"])
 
-    # 3. مجموعی TP / SL / Expired چارٹ اور کوائنز کے لحاظ سے چارٹ
-    st.markdown("##### 📊 مجموعی نتائج اور کوائنز کا چارٹ (TP / SL / Expired)")
+    # 3. مجموعی چارٹ اور کوائن وار چارٹ (سبز = TP, لال = SL, سرمئی = EXPIRED)
+    st.markdown("##### 📊 مجموعی نتائج اور کوائنز کا چارٹ (TP / SL / EXPIRED)")
     ch_col1, ch_col2 = st.columns([1.2, 2.3])
 
     with ch_col1:
-        st.caption("مجموعی TP / SL / Expired تعداد")
+        st.caption("مجموعی TP / SL / EXPIRED")
         overall_counts = pd.DataFrame({
-            "Trades": [
-                int((df["status"] == "TP").sum()),
-                int((df["status"] == "SL").sum()),
-                int((df["status"] == "EXPIRED").sum())
-            ]
-        }, index=["TP", "SL", "EXPIRED"])
-        st.bar_chart(overall_counts, height=260)
+            "TP": [int((df["status"] == "TP").sum())],
+            "SL": [int((df["status"] == "SL").sum())],
+            "EXPIRED": [int((df["status"] == "EXPIRED").sum())]
+        }, index=["Total"])
+        st.bar_chart(overall_counts[["TP", "SL", "EXPIRED"]], color=["#2e7d32", "#c62828", "#9e9e9e"], height=260)
 
     with ch_col2:
-        st.caption("کوائنز کے لحاظ سے TP / SL / Expired چارٹ")
+        st.caption("کوائنز کے لحاظ سے TP / SL / EXPIRED")
         coin_groups = []
         for sym, grp in df.groupby("symbol"):
             tp_c = int((grp["status"] == "TP").sum())
+            be_c = int((grp["status"] == "BE").sum())
             sl_c = int((grp["status"] == "SL").sum())
             ex_c = int((grp["status"] == "EXPIRED").sum())
             pnl_s = pd.to_numeric(grp["pnl_usdt"], errors="coerce").fillna(0.0).sum()
@@ -125,12 +145,13 @@ def render_audit(closed_df):
                 "Coin": sym,
                 "Total": len(grp),
                 "TP": tp_c,
+                "BE": be_c,
                 "SL": sl_c,
                 "EXPIRED": ex_c,
                 "Net PnL ($)": round(pnl_s, 2)
             })
         coin_df = pd.DataFrame(coin_groups).sort_values(by=["Total", "TP"], ascending=False)
-        st.bar_chart(coin_df.set_index("Coin")[["TP", "SL", "EXPIRED"]], height=260)
+        st.bar_chart(coin_df.set_index("Coin")[["TP", "SL", "EXPIRED"]], color=["#2e7d32", "#c62828", "#9e9e9e"], height=260)
 
     with st.expander(f"🪙 کوائنز کے لحاظ سے مکمل جدول ({len(coin_df)} Coins)"):
         st.dataframe(coin_df, use_container_width=True, hide_index=True)
@@ -144,7 +165,9 @@ def render_audit(closed_df):
     categories = [
         ("🟢 Bullish Market Setups", df[btc_col == "BULLISH"]),
         ("🔴 Bearish Market Setups", df[btc_col == "BEARISH"]),
-        ("⚡ Momentum 1% Scalp", df[src_col.isin(["MOM", "momentum"])]),
+        ("⚡ Momentum MOM (1.0% / SL 1.5%)", df[src_col.isin(["MOM", "momentum"])]),
+        ("⚡ Momentum MOM2 (1.2% / SL 1.0%)", df[src_col == "MOM2"]),
+        ("⚡ Momentum MOM-F (Unconfirmed)", df[src_col == "MOM-F"]),
         ("🧭 BTC-Independent (RS)", df[src_col == "RS"]),
         ("🚀 Top Movers (TOP)", df[src_col == "TOP"]),
         ("📌 Standard Scanner (Auto/Main)", df[src_col.isin(["auto", "main", "legacy"])]),
@@ -166,6 +189,7 @@ def render_audit(closed_df):
         c_disp = pd.DataFrame(index=df.index)
         c_disp["symbol"] = df["symbol"]
         c_disp["source"] = df["source"]
+        c_disp["eval"] = df["eval_version"].replace("", "—")
         c_disp["btc"] = df["btc_state"]
         c_disp["status"] = df["status"]
         c_disp["t1_status"] = df["t1_status"]
