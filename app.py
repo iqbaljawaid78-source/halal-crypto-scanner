@@ -110,6 +110,83 @@ with st.sidebar:
     ntfy_topic = st.text_input("ntfy Alert Channel", placeholder="Enter topic name")
     auto_scan = st.checkbox("Auto-Scan (15m Cycle)", value=False)
     losses_today = st.number_input("Daily Stop-Loss Counter", min_value=0, max_value=5, value=0)
+btc_safe, btc_status, btc_1h_df = check_btc_guard(exchange)
+render_ticker(exchange, btc_status, target_t1_net, target_t2_net)
+
+h_left, h_right = st.columns([3, 1.6])
+with h_left:
+    st.markdown(f"## ◈ Shariah Quant Terminal — `{exchange}`")
+with h_right:
+    ui_mode = st.radio(
+        "View Mode",
+        ["🖥️ Pro Terminal", "🌱 Simple Lite Mode"],
+        horizontal=True,
+        label_visibility="collapsed",
+        key="app_ui_mode"
+    )
+
+if losses_today >= 2:
+    st.error("CIRCUIT BREAKER ACTIVE: 2 Stop-Losses recorded today. New entries suspended.")
+    st.stop()
+
+render_kpis(btc_status, target_t1_net, target_t2_net, capital, losses_today)
+st.write("")
+
+def _execute_watchlist_scan():
+    t0 = time.time()
+    scan_id = f"{exchange}-{int(t0)}"
+    raw_list = list(dict.fromkeys([c.strip().upper() for c in coins_input.split(",") if c.strip()]))
+    active_map = get_active_symbols(exchange)
+    scan_list = [c for c in raw_list if c in active_map] if active_map else raw_list
+
+    results = []
+    with st.spinner(f"Scanning {len(scan_list)} liquid Shariah pairs on {exchange}..."):
+        with ThreadPoolExecutor(max_workers=16) as ex:
+            futs = [ex.submit(analyze_coin, c, exchange, btc_safe, total_fee, target_t1_net, target_t2_net, capital, active_map.get(c, 0)) for c in scan_list]
+            for f in as_completed(futs):
+                res_item = f.result()
+                if res_item:
+                    res_item["scan_id"] = scan_id
+                    if res_item.get('is_momentum'):
+                        res_item = apply_momentum_safeguards(res_item, total_fee * 100, df_15m=res_item.get('m15_df'), rsi_15m=res_item.get('rsi_15m'))
+                    results.append(res_item)
+
+    if results:
+        dead_list = [r for r in results if r.get('dead')]
+        live_results = [r for r in results if not r.get('dead')]
+        live_results.sort(key=lambda x: (x.get('is_momentum', False), x['score'], x['pct'], x['q_vol']), reverse=True)
+        st.session_state.last_signals = live_results
+        st.session_state.last_dead = dead_list
+        st.session_state.last_scan_sec = round(time.time() - t0, 2)
+        st.session_state.last_scan_id = scan_id
+
+        if btc_1h_df is not None and len(btc_1h_df) >= 61:
+            btc_closed = normalize_1h(btc_1h_df.iloc[:-1])
+            coin_frames = {r['symbol']: r['h1_closed'] for r in live_results if 'h1_closed' in r and len(r['h1_closed']) >= 60}
+            st.session_state.rs_results = rs.scan(coin_frames, btc_closed)
+
+override_btc = False
+if not btc_safe:
+    st.warning("⚠️ BTC Guard is BEARISH: Trade entries are locked.")
+    override_btc = st.checkbox("Override BTC Guard & show entry prices anyway (At your own risk)", key="global_override_btc")
+
+if ui_mode == "🌱 Simple Lite Mode":
+    if st.button(f"🔍 تازہ مارکیٹ اسکین چلائیں ({exchange})", type="primary", use_container_width=True, key="simple_scan_btn") or auto_scan:
+        _execute_watchlist_scan()
+        if auto_scan:
+            time.sleep(900)
+            st.rerun()
+
+    render_simple_mode(
+        st.session_state.last_signals,
+        exchange_name=exchange,
+        btc_safe=btc_safe,
+        btc_status=btc_status,
+        capital=capital,
+        fee_pct=total_fee * 100,
+        override_btc=override_btc
+    )
+    st.stop()
 tab_scan, tab_sig, tab_movers, tab_rs, tab_paper, tab_perf = st.tabs([
     "▣ Live Market Scanner", "📋 Signals", "🚀 Top Movers", "🧭 BTC-Independent Strength",
     "🧪 Practice Trading", "▣ Signal Tracker & Win-Rate Audit"
@@ -268,4 +345,3 @@ with tab_perf:
                      use_container_width=True, hide_index=True)
     else:
         st.info("ابھی کوئی آٹو سگنل ریکارڈ نہیں ہوا۔")
-
