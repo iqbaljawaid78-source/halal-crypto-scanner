@@ -25,18 +25,32 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
             ok, msg = ps.add_trade(labels[pick], capital, fee_pct, override_used, source="main")
             (st.success if ok else st.warning)(msg)
 
+        # 1) پہلے خالص Momentum (RSI 65–80) والے کوائنز ڈھونڈیں اور 65 کے قریب ترین پہلے رکھیں
         mom_sigs = [s for s in signals if s.get("is_momentum")]
         if mom_sigs:
-            # RSI 65 کے بالکل قریب (سب سے زیادہ پوٹینشل والے) کوائنز پہلے آئیں
             mom_sigs.sort(key=lambda x: (
                 float(x.get("rsi_15m", 99) or 99) > 70.0,
                 abs(float(x.get("rsi_15m", 99) or 99) - 65.0),
                 -float(x.get("vol_ratio", 0) or 0)
             ))
-            st.markdown("#### ⚡ Momentum 1% Scalp Setups")
+            sec_title = "#### ⚡ Momentum 1% Scalp Setups"
+        else:
+            # 2) اگر ابھی کوئی 65+ نہ ہو تو 58+ RSI اور زیادہ والیوم والے ٹاپ امیدوار دکھائیں تاکہ سیکشن کبھی غائب نہ ہو
+            mom_sigs = [
+                s for s in signals
+                if float(s.get("rsi_15m", 0) or 0) >= 58.0 and float(s.get("vol_ratio", 0) or 0) >= 1.2
+            ]
+            mom_sigs.sort(key=lambda x: (
+                -float(x.get("rsi_15m", 0) or 0),
+                -float(x.get("vol_ratio", 0) or 0)
+            ))
+            sec_title = "#### ⚡ Momentum 1% Scalp Setups (Building Momentum · RSI 58+)"
+
+        if mom_sigs:
+            st.markdown(sec_title)
             m_labels = {
                 f"⚡ {s['symbol']} · RSI {s.get('rsi_15m', '—')} · Vol {s['vol_ratio']}x": s
-                for s in mom_sigs
+                for s in mom_sigs[:15]
             }
             mc1, mc2 = st.columns([3.5, 1.5])
             mpick = mc1.selectbox("Select Momentum Coin", list(m_labels), key="pt_mom_pick")
@@ -61,7 +75,6 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
     for c in NUM:
         df[c] = pd.to_numeric(df[c], errors="coerce")
 
-    # NO_DATA کو Open Trades سے الگ رکھیں
     is_nodata_status = df["status"] == "NO_DATA"
     open_all = df[df["status"] == "OPEN"].copy()
     c_cnt_all = open_all["candles_used"].fillna(0).astype(int)
@@ -102,7 +115,6 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
         })
         st.dataframe(sty_o, use_container_width=True, hide_index=True)
 
-    # الگ سیکشن: NO_DATA والے ٹریڈز
     nodata_all = pd.concat([nodata_open, nodata_closed], ignore_index=True)
     if not nodata_all.empty:
         with st.expander(f"📡 NO_DATA / Dead Feed Trades ({len(nodata_all)})"):
@@ -135,4 +147,5 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
     if up is not None and st.button("Restore now", key="pt_restore"):
         ps.save(pd.read_csv(up, dtype=str, keep_default_na=False))
         st.success("فائل کامیابی سے بحال ہو گئی ہے، اب صفحہ ریفریش کریں۔")
+
 
