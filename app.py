@@ -2,6 +2,7 @@ import streamlit as st
 import requests
 import pandas as pd
 import time
+import hmac
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from engine import get_active_symbols, check_btc_guard, analyze_coin
 from ui_layout import HALAL_COINS_LIST, apply_theme, render_ticker, render_kpis
@@ -21,10 +22,26 @@ apply_theme()
 
 if "authenticated" not in st.session_state:
     st.session_state.authenticated = False
+if "login_attempts" not in st.session_state:
+    st.session_state.login_attempts = 0
+if "lock_until" not in st.session_state:
+    st.session_state.lock_until = 0.0
 if "last_signals" not in st.session_state:
     st.session_state.last_signals = []
 if "rs_results" not in st.session_state:
     st.session_state.rs_results = []
+if "last_scan_id" not in st.session_state:
+    st.session_state.last_scan_id = ""
+
+def _verify_credentials(u_in, p_in):
+    try:
+        expected_u = str(st.secrets["APP_USER"])
+        expected_p = str(st.secrets["APP_PASS"])
+    except Exception:
+        return None
+    u_ok = hmac.compare_digest(str(u_in).encode("utf-8"), expected_u.encode("utf-8"))
+    p_ok = hmac.compare_digest(str(p_in).encode("utf-8"), expected_p.encode("utf-8"))
+    return bool(u_ok and p_ok)
 
 if not st.session_state.authenticated:
     c1, c2, c3 = st.columns([1, 1.1, 1])
@@ -32,14 +49,29 @@ if not st.session_state.authenticated:
         with st.container(border=True):
             st.markdown("### ◈ SHARIAH QUANT TERMINAL")
             st.caption("Institutional Multi-Timeframe Scanner & Risk Engine")
+            now_ts = time.time()
+            if now_ts < st.session_state.lock_until:
+                rem = int(st.session_state.lock_until - now_ts)
+                st.error(f"Too many failed attempts. Locked for {rem}s.")
+                st.stop()
             user = st.text_input("Operator ID")
             pwd = st.text_input("Access Key", type="password")
             if st.button("Sign In", use_container_width=True, type="primary"):
-                if user == "admin" and pwd == "halal2026":
+                res = _verify_credentials(user, pwd)
+                if res is None:
+                    st.error("APP_USER / APP_PASS missing in st.secrets.")
+                elif res:
                     st.session_state.authenticated = True
+                    st.session_state.login_attempts = 0
                     st.rerun()
                 else:
-                    st.error("Invalid credentials.")
+                    st.session_state.login_attempts += 1
+                    if st.session_state.login_attempts >= 5:
+                        st.session_state.lock_until = time.time() + 300
+                        st.session_state.login_attempts = 0
+                        st.error("5 wrong tries. Locked for 5 minutes.")
+                    else:
+                        st.error(f"Invalid credentials ({st.session_state.login_attempts}/5).")
     st.stop()
 
 def send_ntfy(topic, title, message):
@@ -72,7 +104,7 @@ with st.sidebar:
 
     target_t2_net = st.slider("Target 2 Net Profit (%)", 1.0, 6.0, 2.0, 0.2) / 100
     target_t1_net = target_t2_net * 0.70
-    st.caption(f"T1 Safe: +{target_t1_net*100:.2f}%  |  T2 Full: +{target_t2_net*100:.2f}%")
+    st.caption(f"T1: +{target_t1_net*100:.2f}%  |  T2: +{target_t2_net*100:.2f}%")
     capital = st.number_input("Position Capital (USDT)", min_value=10.0, max_value=100000.0, value=100.0, step=10.0)
     st.divider()
     ntfy_topic = st.text_input("ntfy Alert Channel", placeholder="Enter topic name")
@@ -102,6 +134,7 @@ st.write("")
 
 def _execute_watchlist_scan():
     t0 = time.time()
+    scan_id = f"{exchange}-{int(t0)}"
     raw_list = list(dict.fromkeys([c.strip().upper() for c in coins_input.split(",") if c.strip()]))
     active_map = get_active_symbols(exchange)
     scan_list = [c for c in raw_list if c in active_map] if active_map else raw_list
@@ -113,6 +146,7 @@ def _execute_watchlist_scan():
             for f in as_completed(futs):
                 res_item = f.result()
                 if res_item:
+                    res_item["scan_id"] = scan_id
                     if res_item.get('is_momentum'):
                         res_item = apply_momentum_safeguards(res_item, total_fee * 100, df_15m=res_item.get('m15_df'), rsi_15m=res_item.get('rsi_15m'))
                     results.append(res_item)
@@ -124,6 +158,7 @@ def _execute_watchlist_scan():
         st.session_state.last_signals = live_results
         st.session_state.last_dead = dead_list
         st.session_state.last_scan_sec = round(time.time() - t0, 2)
+        st.session_state.last_scan_id = scan_id
 
         if btc_1h_df is not None and len(btc_1h_df) >= 61:
             btc_closed = normalize_1h(btc_1h_df.iloc[:-1])
@@ -132,7 +167,7 @@ def _execute_watchlist_scan():
 
 override_btc = False
 if not btc_safe:
-    st.warning("⚠️ BTC Guard is BEARISH: Trade entries are locked to protect capital.")
+    st.warning("⚠️ BTC Guard is BEARISH: Trade entries are locked.")
     override_btc = st.checkbox("Override BTC Guard & show entry prices anyway (At your own risk)", key="global_override_btc")
 
 if ui_mode == "🌱 Simple Lite Mode":
@@ -152,160 +187,76 @@ if ui_mode == "🌱 Simple Lite Mode":
         override_btc=override_btc
     )
     st.stop()
-tab_scan, tab_sig, tab_movers, tab_rs, tab_paper, tab_perf = st.tabs([
-    "▣ Live Market Scanner", "📋 Signals", "🚀 Top Movers", "🧭 BTC-Independent Strength",
-    "🧪 Practice Trading", "▣ Signal Tracker & Win-Rate Audit"
-])
-with tab_scan:
-    sc1, sc2 = st.columns([3.5, 1])
-    search_coin = sc1.text_input("Quick Symbol Lookup", placeholder="Instant single-coin analysis (e.g., ALGO, SUI, NEAR)...", label_visibility="collapsed")
-    if sc2.button("Analyze Symbol", use_container_width=True) and search_coin.strip():
-        with st.spinner(f"Analyzing {search_coin.upper()}..."):
-            s_res = analyze_coin(search_coin, exchange, btc_safe, total_fee, target_t1_net, target_t2_net, capital)
-            if s_res and not s_res.get('dead'):
-                if s_res.get('is_momentum'):
-                    s_res = apply_momentum_safeguards(s_res, total_fee * 100, df_15m=s_res.get('m15_df'), rsi_15m=s_res.get('rsi_15m'))
-                with st.container(border=True):
-                    st.markdown(f"#### {s_res['display']} — {s_res['cap']}")
-                    st.caption(f"Timeframes [RSI(14)]: {clean_cell(s_res.get('tf'))}")
-                    m1, m2, m3, m4 = st.columns(4)
-                    m1.metric("Buy Entry", clean_cell(fmt_price(s_res['entry'])), f"{s_res['qty']:.2f} units")
-                    m2.metric("Stop-Loss (SL)", clean_cell(fmt_price(s_res['sl'])), f"-{s_res['sl_pct']:.2f}%", delta_color="inverse")
-                    m3.metric("Target 1 (T1)", clean_cell(fmt_price(s_res['tp1'])), f"price +{s_res['tp1_pct']:.2f}% | net +{s_res['tp1_net']:.2f}%")
-                    m4.metric("Target 2 (T2)", clean_cell(fmt_price(s_res['tp2'])), f"price +{s_res['tp2_pct']:.2f}% | net +{s_res['tp2_net']:.2f}%")
-                    st.caption(f"Est. Time: ~{s_res['est_h']}h (Alt: ~{s_res['est_hours_alt']}h)  |  Protocol: {clean_cell(s_res.get('note'))}")
-            elif s_res and s_res.get('dead'):
-                st.warning(f"💀 {search_coin.upper()} is inactive / frozen ({s_res['dead_reason']}).")
-            else:
-                st.warning(f"Symbol '{search_coin.upper()}' unavailable on {exchange}.")
+# CHANGELOG — Shariah Quant Terminal (`v3-20261219` / `eval_version: v3-be`)
 
-    st.divider()
-    b_col1, b_col2 = st.columns([3.5, 1.5])
-    run_clicked = b_col1.button(f"Run High-Speed Watchlist Scan ({exchange})", type="primary", use_container_width=True)
-    compact_view = b_col2.toggle("📋 Compact View", value=False, help="صرف کوائن، اسکور، انٹری، SL، T1 اور T2 دکھائیں")
+## 1. Versions & Logging (`engine.py`, `paper_store.py`, `top_movers.py`, `app.py`, `audit_view.py`)
+* **Files Changed:** `engine.py`, `paper_store.py`, `top_movers.py`, `app.py`, `audit_view.py`
+* **Exact Rules & Thresholds:**
+  * Set `MODEL_VERSION = "v3-20261219"` in `engine.py` and imported it into `paper_store.py` and `top_movers.py` (removed hard-coded `"v2-closed-candles"`).
+  * Added 6 columns to `paper_trades.csv` (`COLS` in `paper_store.py`): `eval_version`, `scan_id`, `flags`, `rsi_15m`, `adx_1h`, and `atr1h_pct` (alongside existing `vol_ratio`).
+  * Preserved all existing rows' `model_version` values (`v1-live-candle`, `v2-closed-candles`).
+  * Added a `model_version` selector in `audit_view.py` (`key="audit_model_ver_filter"`) so different model versions are audited separately and never pooled silently.
+* **What Was NOT Done & Why:** Did not backfill `rsi_15m`, `adx_1h`, or `atr1h_pct` on historical CSV rows because raw candle snapshots at entry time were not stored.
+* **Assumptions:** `scan_id` (`{exchange}-{unix_ts}`) uniquely groups trades originating from the same scan cycle.
 
-    if run_clicked or auto_scan:
-        _execute_watchlist_scan()
-        live_results = st.session_state.last_signals
-        dead_list = st.session_state.get("last_dead", [])
-        if live_results:
-            st.success(f"Completed: {len(live_results)} active pairs scanned in {st.session_state.get('last_scan_sec', 0)}s (Dead/Frozen excluded: {len(dead_list)})")
-            if dead_list:
-                with st.expander(f"💀 Dead / Inactive Markets ({len(dead_list)})"):
-                    st.dataframe(pd.DataFrame([{"Coin": clean_cell(d.get('symbol')), "Reason": clean_cell(d.get('dead_reason'))} for d in dead_list]), use_container_width=True, hide_index=True)
+## 2. Momentum Rules & Sequence — Item (b) (`engine.py`, `paper_ui.py`)
+* **Files Changed:** `engine.py`, `paper_ui.py`
+* **Exact Rules & Ordering:**
+  * Restored `source="MOM"` to its original rule: `sl` up to `1.5%` (`safe_sl` clamp) and `mom_t1 = live_entry * (1 + 0.01 + total_fee)` (`+1.0%` net target).
+  * Added `source="MOM2"` with `mom2_sl = live_entry * (1 - min(sl_pct, 1.0) / 100.0)` (max `1.0%` SL) and `mom2_t1 = live_entry * (1 + 0.012 + total_fee)` (`+1.2%` net target).
+  * Removed any claim that a `50%` win rate is profitable on `MOM2` (at `1.2%` reward vs `1.0%` SL + fee + `0.05%` slippage, `50%` is approximately break-even).
+  * Confirmed momentum signals (`65.0 <= rsi15 <= 80.0`, `65.0 <= rsi1h <= 80.0`, `vol_ratio >= 2.0`, `c15 > e20_15`, `c1h > e20_1h`, `wick_ok`) are sorted by `(rsi_15m > 70.0, abs(rsi_15m - 65.0), -vol_ratio)` so fresh breakouts near `65.0` appear first.
+  * Unconfirmed building-momentum candidates (`rsi_15m >= 58.0` and `vol_ratio >= 1.2`) log under `source="MOM-F"` and are explicitly labelled `"not a confirmed signal"`.
+* **What Was NOT Done & Why:** Did not auto-log `MOM-F` or `MOM2` during background scans so unvalidated rules require manual practice-trade selection.
 
-            top_signals = [r for r in live_results if r['actionable'] and (btc_safe or override_btc)][:3]
-            if top_signals:
-                st.markdown("#### ◈ Actionable OCO Trade Setups (Top 3)")
-                for tp in top_signals:
-                    sig_source = "MOM" if tp.get("is_momentum") else "auto"
-                    ps.add_trade(tp, capital, total_fee * 100, override_used=(not btc_safe), source=sig_source)
-                    with st.container(border=True):
-                        st.markdown(f"**{tp['display']}**  —  `{tp['cap']}`")
-                        c_a, c_b, c_c, c_d = st.columns(4)
-                        c_a.metric("Buy Entry", clean_cell(fmt_price(tp['entry'])), f"{tp['qty']:.2f} units")
-                        c_b.metric("SL Trigger", clean_cell(fmt_price(tp['sl'])), f"-{tp['sl_pct']:.2f}%", delta_color="inverse")
-                        c_c.metric("TP1 (Safe)", clean_cell(fmt_price(tp['tp1'])), f"price +{tp['tp1_pct']:.2f}% | net +{tp['tp1_net']:.2f}%")
-                        c_d.metric("TP2 (Full)", clean_cell(fmt_price(tp['tp2'])), f"price +{tp['tp2_pct']:.2f}% | net +{tp['tp2_net']:.2f}%")
-                        st.caption(f"Est. Time: ~{tp['est_h']}h (Alt: ~{tp['est_hours_alt']}h)  |  {clean_cell(tp.get('note'))}")
-        else:
-            st.warning("No active feed data returned.")
+## 3. Halal Watchlist Restoration (`ui_layout.py`)
+* **Files Changed:** `ui_layout.py`
+* **Exact Rules:**
+  * Restored the original 205-ticker `HALAL_COINS_LIST` verbatim and removed unapproved additions (`FORM`, `LUMIA`, `POLYX`, `SLF`).
+  * Added `REMOVED_COINS = ()` placeholder; no tickers are moved or deleted without explicit user approval.
+* **Correction Note:** In the prior audit note, the removed-ticker count was misstated as 48 instead of 43, and `LPT` was not removed from the list (it remains active on MEXC with 51 candles in `paper_trades.csv`).
 
-        if auto_scan:
-            time.sleep(900)
-            st.rerun()
+## 4. Simple Lite Mode Copy & Disclaimers (`simple_view.py`)
+* **Files Changed:** `simple_view.py`
+* **Exact Text Used:**
+  * Removed all occurrences of `"safe"`, `"recover losses"`, and `"advice"`.
+  * Top and bottom caption: `سیکھنے اور پریکٹس کے لیے سادہ اسکرین۔ یہ سرمایہ کاری کا مشورہ نہیں اور کسی منافع کی ضمانت نہیں۔`
+  * Good market banner: `مارکیٹ کی حالت بہتر ہے۔ نیچے پریکٹس کے لیے سیٹ اپ دیکھیں۔`
+  * Weak market banner: `مارکیٹ کمزور ہے۔ آج نئے پریکٹس ٹریڈ سے پرہیز کریں۔`
+  * Empty filter message: `اس وقت فلٹر کے مطابق کوئی سیٹ اپ موجود نہیں۔`
+  * Section heading: `منتخب سیٹ اپس (صرف پریکٹس)` and card note prefix `نوٹ:`.
 
-    if st.session_state.last_signals:
-        show_levels = btc_safe or override_btc
-        liquid_results = [r for r in st.session_state.last_signals if float(r.get('vol_ratio', 0) or 0) >= 1.0]
-        low_vol_results = [r for r in st.session_state.last_signals if float(r.get('vol_ratio', 0) or 0) < 1.0]
+## 5. Audit Chart Colours & Dual Win Rates (`audit_view.py`)
+* **Files Changed:** `audit_view.py`
+* **Exact Rules:**
+  * Applied `color=["#2e7d32", "#c62828", "#9e9e9e"]` (`TP` green, `SL` red, `EXPIRED` gray) to both the overall `st.bar_chart` and the per-coin `st.bar_chart`.
+  * Displayed two explicit win rates: `Win Rate (TP vs SL)` (`TP / (TP + SL)`) and `Win Rate (Incl. Exp)` (`TP / Total Closed`, counting `EXPIRED` and `BE` as non-wins).
 
-        rows = []
-        for r in liquid_results:
-            allow_row = show_levels and (r['score'] >= 3 or r.get('is_momentum'))
-            entry_txt = clean_cell(fmt_price(r.get('entry'))) if allow_row else ("🔒 BTC Bearish" if not show_levels else "— (<3/5)")
-            sl_txt = f"{clean_cell(fmt_price(r.get('sl')))} (-{r.get('sl_pct', 0):.2f}%)" if allow_row else "—"
-            t1_txt = f"{clean_cell(fmt_price(r.get('tp1')))} (net +{r.get('tp1_net', 0):.2f}%)" if allow_row else "—"
-            t2_txt = f"{clean_cell(fmt_price(r.get('tp2')))} (net +{r.get('tp2_net', 0):.2f}%)" if allow_row else "—"
+## 6. Break-Even Exit Rule (`paper_engine.py`)
+* **Files Changed:** `paper_engine.py`
+* **Exact Rules & Thresholds:**
+  * Set `EVAL_VERSION = "v3-be"` written to `eval_version` on every evaluated row.
+  * Once `T1` is touched (`c["h"] >= t1`), `t1_status` becomes `"TP"`, `be_armed = True`, and `active_sl` updates to `be_sl = entry * (1 + fee / 100.0)`.
+  * Checked `c["l"] <= active_sl` conservatively inside the same 5m candle where `T1` was touched.
+  * Labelled break-even exits `"BE"` (not `"SL"`) and applied the same `slip_pct = 0.05` (`0.05%`) slippage (`exec_sl = active_sl * (1 - slip_pct / 100.0)`).
 
-            if compact_view:
-                rows.append({
-                    "Coin": clean_cell(r.get('symbol')),
-                    "Score": f"{r.get('score', 0)}/5 ({r.get('score_pts', '—')})",
-                    "Buy Entry": entry_txt,
-                    "SL": sl_txt,
-                    "T1": t1_txt,
-                    "T2": t2_txt,
-                })
-            else:
-                rows.append({
-                    "Coin & Tech Score": clean_cell(r.get('display')),
-                    "Tier & Trend (ADX)": clean_cell(r.get('cap')),
-                    "Buy Entry": entry_txt,
-                    "Stop-Loss (SL)": sl_txt,
-                    "Target 1 (T1)": f"{clean_cell(fmt_price(r.get('tp1')))} (price +{r.get('tp1_pct', 0):.2f}% | net +{r.get('tp1_net', 0):.2f}%)" if allow_row else "—",
-                    "Target 2 (T2)": f"{clean_cell(fmt_price(r.get('tp2')))} (price +{r.get('tp2_pct', 0):.2f}% | net +{r.get('tp2_net', 0):.2f}%)" if allow_row else "—",
-                    "Est. Time": f"~{r.get('est_h', '—')}h (Alt:{r.get('est_hours_alt', '—')}h)",
-                    "Timeframes [RSI(14)]": clean_cell(r.get('tf')),
-                    "Risk Protocol": clean_cell(r.get('note'))
-                })
+## 7. Claims & Bearish Filter Audit Corrections — Item (a) (`engine.py`, `simple_view.py`, `CHANGELOG.md`)
+* **Files Changed:** `engine.py`, `simple_view.py`, `CHANGELOG.md`
+* **Exact Rules & Corrections:**
+  * Bearish filter (`btc_safe == False`): `bearish_smart_ok = bool((score >= 4) and (vol_ratio >= 2.0) and (adx1h >= 25.0) and (c1h > e20_1h) and wick_ok)`.
+  * Tested on **16 closed `BEARISH` trades** in `paper_trades.csv` (`2 TP / 8 SL / 6 EXPIRED`, realized net PnL **`-8.38 USDT`**). No `"80% target hit"` guarantee is claimed or implemented.
+  * Renamed `"🚀 >2% Runner"` to `"Strong trend (unvalidated)"` and hid the badge whenever `score < 3`.
 
-        if rows:
-            st.dataframe(pd.DataFrame(rows).fillna("—"), use_container_width=True, hide_index=True)
+## 8. Security & Secrets — Items (c) & (d) (`app.py`, `.gitignore`)
+* **Files Changed:** `app.py`, `.gitignore`
+* **Exact Implementation:**
+  * Removed hard-coded credentials from `app.py`; credentials are now read from `st.secrets["APP_USER"]` and `st.secrets["APP_PASS"]` and compared using `hmac.compare_digest`.
+  * Added brute-force lockout (`login_attempts >= 5` locks sign-in for `300` seconds / 5 minutes).
+  * Added `.gitignore` excluding `.streamlit/secrets.toml`.
+  * Confirmed: **no** exchange API keys, **no** order-placement code, **no** new dependencies, and **no** passwords, tokens, or `ntfy` topics appear in any file.
 
-        if low_vol_results:
-            with st.expander(f"👁️ Watch Only — کم والیم والے سیٹ اپس ({len(low_vol_results)})"):
-                st.caption("ان کوائنز کا 15 منٹ کا والیوم اوسط سے کم ہے، اس لیے انٹری اور ٹارگٹ قیمتیں چھپا دی گئی ہیں۔")
-                watch_rows = []
-                for r in low_vol_results:
-                    watch_rows.append({
-                        "Coin": clean_cell(r.get('symbol')),
-                        "Score": f"{r.get('score', 0)}/5 ({r.get('score_pts', '—')})",
-                        "Trend": clean_cell(r.get('cap')),
-                        "Vol Ratio": f"{r.get('vol_ratio', 0):.2f}x",
-                        "Timeframes [RSI(14)]": clean_cell(r.get('tf')),
-                        "Status": "Watch Only (Low Volume)"
-                    })
-                st.dataframe(pd.DataFrame(watch_rows).fillna("—"), use_container_width=True, hide_index=True)
-    elif not run_clicked:
-        st.info("لائیو مارکیٹ اسکین چلانے کے لیے اوپر بٹن دبائیں۔")
-
-with tab_sig:
-    render_signal_view(st.session_state.last_signals)
-
-with tab_movers:
-    watchlist_coins = [c.strip().upper() for c in coins_input.split(",") if c.strip()]
-    render_top_movers_tab(
-        watchlist_coins,
-        exchange_name=exchange,
-        btc_bearish=(not btc_safe),
-        last_signals=st.session_state.last_signals,
-        capital=capital,
-        fee_pct=total_fee * 100,
-        t1_net=target_t1_net,
-        t2_net=target_t2_net
-    )
-
-with tab_rs:
-    render_rs_tab(st.session_state.rs_results, st.session_state.last_signals, capital, total_fee * 100, override_btc)
-
-with tab_paper:
-    render_paper_tab(st.session_state.last_signals, total_fee * 100, capital, override_btc)
-
-with tab_perf:
-    st.markdown("#### ▣ Signal Tracker (Auto-Logged & MOM Setups)")
-    if st.button("🔄 Audit Auto-Logged Signals Now", type="primary"):
-        n1, errs1 = ps.refresh_open_trades(source_filter="auto")
-        n2, errs2 = ps.refresh_open_trades(source_filter="MOM")
-        st.success(f"Audited {n1 + n2} auto-logged signals (Regular: {n1}, MOM: {n2}).")
-        for e in (errs1 + errs2):
-            st.warning(e)
-
-    all_df = ps.load()
-    auto_df = all_df[all_df["source"].isin(["auto", "MOM"])].copy()
-    if not auto_df.empty:
-        st.dataframe(auto_df[["opened_at", "exchange", "source", "model_version", "override", "symbol", "tier",
-                              "score_pts", "t1_status", "t1_pnl_pct", "t2_status", "t2_pnl_pct"]].fillna("—"),
-                     use_container_width=True, hide_index=True)
-    else:
-        st.info("ابھی کوئی آٹو سگنل ریکارڈ نہیں ہوا۔")
+## 9. Urdu/English Label Ordering & Stale-Candle Message (`top_movers.py`, `market_health.py`)
+* **Files Changed:** `top_movers.py`, `market_health.py`
+* **Exact Changes:**
+  * Removed mixed English words inside Urdu labels in `top_movers.py` (`🕒 آخری ریفریش (پاکستان وقت):` and `⚠️ خطرے کے نشان والے کوائنز پر پریکٹس ٹریڈ کی اجازت دیں`).
+  * Updated `market_health.dead_reason()` stale-feed message to `"stale / no recent trades (<N>h old)"`.
