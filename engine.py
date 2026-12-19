@@ -26,7 +26,7 @@ def get_active_symbols(exch):
             u = "https://api." + "mexc" + ".com/api/v3/ticker/24hr"
             r = session.get(u, timeout=6)
             if r.status_code == 200:
-                return {item['symbol'][:-4]: float(item['quoteVolume', 0]) for item in r.json() if item['symbol'].endswith('USDT') and float(item['quoteVolume']) > 0}
+                return {item['symbol'][:-4]: float(item['quoteVolume']) for item in r.json() if item['symbol'].endswith('USDT') and float(item['quoteVolume']) > 0}
     except:
         pass
     return {}
@@ -196,7 +196,7 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         btc_safe and (c4h > e20_4h) and (c1d > e20_1d) and (adx1h >= 28.0) and (atr1h_pct >= 1.2) and (vol_ratio >= 1.5)
     )
 
-    # 3. مومنٹم سیٹ اپ اور RSI 65 کے بالکل قریب تازہ بریک آؤٹ رینک
+    # 3. مومنٹم سیٹ اپ اور بہتر R/R (SL زیادہ سے زیادہ 1.0% اور ٹارگٹ 1.2% خالص)
     is_momentum = bool(
         (65.0 <= rsi15 <= 80.0) and
         (65.0 <= rsi1h <= 80.0) and
@@ -205,15 +205,19 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         (c1h > e20_1h) and
         wick_ok
     )
-    mom_t1 = live_entry * (1 + 0.01 + total_fee)
+    mom_t1 = live_entry * (1 + 0.012 + total_fee)
     mom_fresh_dist = round(abs(float(rsi15) - 65.0), 2) if is_momentum else 999.0
 
     if is_momentum:
+        # مومنٹم اسکیلپ کے لیے سخت 1.0% SL کیپ تاکہ 50% ون ریٹ پر بھی اچھا منافع ہو
+        if sl_pct > 1.0:
+            sl_pct = 1.0
+            sl = live_entry * (1 - 0.01)
         fresh_tag = "Fresh <70" if rsi15 <= 70.0 else "Late >70"
-        note = f"⚡ Momentum ({fresh_tag}, RSI {rsi15:.0f})"
+        note = f"⚡ Momentum 1.2% ({fresh_tag}, RSI {rsi15:.0f}) | Tight SL 1.0%"
         combined_status = f"⚡ Momentum | {m_state}"
     elif is_bull_runner:
-        note = "🚀 >2% Runner (Strong Bull Trend)"
+        note = "🚀 >2% Runner | Move SL to Entry at T1"
         combined_status = f"🚀 >2% Runner | {m_state}"
     elif not btc_safe and not bearish_smart_ok:
         note = "🛡️ Blocked by Smart Bearish Filter"
@@ -226,7 +230,7 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     elif not wick_ok:
         note = "Upper Wick Rejection"
     elif actionable and btc_safe:
-        note = "Move SL to Entry at +1%"
+        note = "Move SL to Entry+Fee at T1"
     else:
         note = f"Vol Ratio: {vol_ratio:.1f}x"
 
