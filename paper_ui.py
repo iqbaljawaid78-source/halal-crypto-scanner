@@ -5,7 +5,6 @@ from paper_engine import diagnose_symbol
 from helpers import fmt_price
 from trade_style import LEGEND, style_trades
 from audit_view import render_audit, _local
-from momentum_guard import apply_momentum_safeguards
 
 NUM = ["entry", "sl", "t1", "t2", "est_hours", "est_hours_alt", "score_n", "capital",
        "exit_price", "hit_hours", "pnl_pct", "pnl_usdt", "runup_pct", "drawdown_pct",
@@ -26,45 +25,28 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
             ok, msg = ps.add_trade(labels[pick], capital, fee_pct, override_used, source="main")
             (st.success if ok else st.warning)(msg)
 
-        st.markdown("#### ⚡ Momentum 1% Scalp Setups (RSI 65 کے قریب تازہ بریک آؤٹ پہلے)")
         mom_sigs = [s for s in signals if s.get("is_momentum")]
         if mom_sigs:
+            # RSI 65 کے بالکل قریب (سب سے زیادہ پوٹینشل والے) کوائنز پہلے آئیں
             mom_sigs.sort(key=lambda x: (
                 float(x.get("rsi_15m", 99) or 99) > 70.0,
-                float(x.get("mom_fresh_dist", abs(float(x.get("rsi_15m", 99) or 99) - 65.0))),
+                abs(float(x.get("rsi_15m", 99) or 99) - 65.0),
                 -float(x.get("vol_ratio", 0) or 0)
             ))
-            m_labels = {}
-            for s in mom_sigs:
-                guarded = apply_momentum_safeguards(s, fee_pct, df_15m=s.get("m15_df"), rsi_15m=s.get("rsi_15m"))
-                r15 = guarded.get("rsi_15m")
-                r_badge = f"RSI {r15} ({'🟢 Fresh' if (r15 is not None and r15 <= 70) else '🚨 >70'})" if r15 is not None else "RSI —"
-                rr_txt = f"Net R/R {guarded.get('net_rr', 0)}x"
-                ema_txt = f"EMA20 {guarded.get('ema20_dist_pct', 0):+.2f}%"
-                m_labels[f"⚡ {s['symbol']} · {r_badge} · Vol {s['vol_ratio']}x · {rr_txt} · {ema_txt}"] = guarded
-
+            st.markdown("#### ⚡ Momentum 1% Scalp Setups")
+            m_labels = {
+                f"⚡ {s['symbol']} · RSI {s.get('rsi_15m', '—')} · Vol {s['vol_ratio']}x": s
+                for s in mom_sigs
+            }
             mc1, mc2 = st.columns([3.5, 1.5])
             mpick = mc1.selectbox("Select Momentum Coin", list(m_labels), key="pt_mom_pick")
             mc2.write("")
-
-            selected_mom = m_labels[mpick]
-            m_col1, m_col2, m_col3 = st.columns(3)
-            m_col1.metric("Net R/R (After Fee)", f"{selected_mom.get('net_rr', 0)}x")
-            m_col2.metric("15m EMA20 Distance", f"{selected_mom.get('ema20_dist_pct', 0):+.2f}%")
-            rsi_val = selected_mom.get("rsi_15m")
-            m_col3.metric("15m RSI(14)", f"{rsi_val}" if rsi_val is not None else "—")
-
-            for w in selected_mom.get("mom_warnings", []):
-                st.warning(w)
-
             if mc2.button("⚡ Start 1% Scalp Trade", key="pt_mom_start", use_container_width=True):
-                msig = dict(selected_mom)
-                msig["t1"] = msig.get("mom_t1", msig.get("t1"))
-                msig["t2"] = msig.get("mom_t1", msig.get("t2"))
+                msig = dict(m_labels[mpick])
+                msig["t1"] = msig["mom_t1"]
+                msig["t2"] = msig["mom_t1"]
                 ok, msg = ps.add_trade(msig, capital, fee_pct, override_used, source="MOM")
                 (st.success if ok else st.warning)(msg)
-        else:
-            st.caption("ℹ️ اس وقت کسی کوائن میں 2x والیوم کے ساتھ مومنٹم بریک آؤٹ (RSI 65–80) موجود نہیں ہے۔ تازہ سگنلز کے لیے لائیو اسکینر چلائیں۔")
     else:
         st.info("پہلے لائیو اسکینر میں اسکین چلائیں، پھر یہاں سگنل چنیں۔")
 
@@ -79,6 +61,7 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
     for c in NUM:
         df[c] = pd.to_numeric(df[c], errors="coerce")
 
+    # NO_DATA کو Open Trades سے الگ رکھیں
     is_nodata_status = df["status"] == "NO_DATA"
     open_all = df[df["status"] == "OPEN"].copy()
     c_cnt_all = open_all["candles_used"].fillna(0).astype(int)
@@ -94,7 +77,6 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
         st.caption(LEGEND)
         o_disp = pd.DataFrame(index=open_.index)
         o_disp["symbol"] = open_["symbol"]
-        o_disp["source"] = open_["source"].replace("", "—")
         o_disp["t1_status"] = open_["t1_status"]
         o_disp["t2_status"] = open_["t2_status"]
         o_disp["floating_%"] = open_["pnl_pct"]
@@ -120,6 +102,7 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
         })
         st.dataframe(sty_o, use_container_width=True, hide_index=True)
 
+    # الگ سیکشن: NO_DATA والے ٹریڈز
     nodata_all = pd.concat([nodata_open, nodata_closed], ignore_index=True)
     if not nodata_all.empty:
         with st.expander(f"📡 NO_DATA / Dead Feed Trades ({len(nodata_all)})"):
