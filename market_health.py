@@ -28,7 +28,7 @@ def dead_reason(df1h):
             last_ts = last_ts.replace(tzinfo=timezone.utc)
         age_hours = (datetime.now(timezone.utc) - last_ts).total_seconds() / 3600.0
         if age_hours > MAX_STALE_HOURS:
-            return f"delisted / stale ({int(age_hours)}h old)"
+            return f"stale / no recent trades ({int(age_hours)}h old)"
     except Exception:
         pass
 
