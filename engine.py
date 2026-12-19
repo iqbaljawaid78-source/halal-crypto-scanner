@@ -3,6 +3,7 @@ import pandas as pd
 import numpy as np
 import time
 from helpers import safe_sl, rr_ok
+from market_health import dead_reason, normalize_1h
 
 session = requests.Session()
 session.headers.update({"User-Agent": "Mozilla/5.0"})
@@ -105,11 +106,20 @@ def check_btc_guard(exch, btc_1h_df=None):
         return True, f"🟢 BULLISH | ADX {adx1:.1f}", df1
     return False, f"🔴 BEARISH | ADX {adx1:.1f}", df1
 def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol=0):
+    # سب سے پہلے 1h کینڈلز لے کر چیک کریں کہ مارکیٹ زندہ ہے یا جامد/مردہ
+    df_1h = get_klines(coin, "1h", exch, 75)
+    if df_1h is None or len(df_1h) < 15:
+        return {"coin": coin, "symbol": coin, "dead": True, "dead_reason": "inactive (no 1h feed)"}
+
+    h1_closed = normalize_1h(df_1h.iloc[:-1])
+    d_reason = dead_reason(h1_closed)
+    if d_reason and d_reason != "new listing":
+        return {"coin": coin, "symbol": coin, "dead": True, "dead_reason": d_reason}
+
     ranges = {"15m": (55, 65), "30m": (53, 63), "1h": (50, 62), "4h": (48, 60), "1d": (45, 58)}
     score, tf_details, tf_ok, tf_data = 0, [], [], {}
     for tf, (low_r, high_r) in ranges.items():
-        lim = 75 if tf == "1h" else 55
-        df = get_klines(coin, tf, exch, lim)
+        df = df_1h if tf == "1h" else get_klines(coin, tf, exch, 55)
         if df is None or len(df) < 35:
             return None
         c_closed, ema20, ema50, rsi, atr, adx = calc_indicators_closed(df)
@@ -123,7 +133,7 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
             tf_details.append(f"{tf}:❌({rsi:.0f})")
 
     df_15, c15, e20_15, _, rsi15, atr15, _ = tf_data["15m"]
-    df_1h, c1h, e20_1h, _, rsi1h, atr1h, adx1h = tf_data["1h"]
+    _, c1h, e20_1h, _, rsi1h, atr1h, adx1h = tf_data["1h"]
     _, c4h, e20_4h, _, _, _, _ = tf_data["4h"]
     _, c1d, e20_1d, _, _, _, _ = tf_data["1d"]
 
@@ -166,7 +176,6 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     tp2_dist_pct = ((tp2 - live_entry) / live_entry) * 100
     est_h = round((tp2 - live_entry) / atr1h, 1) if atr1h > 0 else 0
 
-    h1_closed = df_1h.iloc[:-1][['close', 'vol']].rename(columns={'vol': 'volume'})
     rets_48 = h1_closed['close'].pct_change().dropna().tail(48) * 100
     h_vol_std = float(rets_48.std()) if len(rets_48) >= 10 else 0.0
     est_h_alt = round((tp2_dist_pct * sl_pct) / (h_vol_std ** 2), 1) if h_vol_std > 0.05 else est_h
@@ -202,7 +211,7 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
 
     now_sec = time.time()
     return {
-        "coin": coin, "symbol": coin, "exchange": exch, "exch": exch,
+        "coin": coin, "symbol": coin, "exchange": exch, "exch": exch, "dead": False,
         "tier": f"{score}/5", "score": score, "score_n": score, "score_pts": f"{pts:.1f} pts", "pct": pts,
         "q_vol": q_vol, "display": f"{coin} {score}/5 ({pts:.1f} pts)", "cap": combined_status,
         "btc_state": "BULLISH" if btc_safe else "BEARISH", "actionable": actionable, "good_rr": good_rr,
