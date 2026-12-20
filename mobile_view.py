@@ -12,7 +12,7 @@ def _exch_url(symbol, exchange_name):
         return "https://www." + "mexc" + f".com/exchange/{s}_USDT"
     return "https://www." + "binance" + f".com/en/trade/{s}_USDT?type=spot"
 
-def _compact_row(key_id, title_md, buy_p, sl_p, t1_p, t2_p, sig_obj, source, capital, fee_pct, override_used, exch_name, locked=False):
+def _compact_row(key_id, badge_plain, title_md, buy_p, sl_p, t1_p, t2_p, sig_obj, source, capital, fee_pct, override_used, exch_name, locked=False):
     with st.container(border=True):
         c1, c2 = st.columns([3.2, 1.3])
         if locked:
@@ -37,7 +37,7 @@ def _compact_row(key_id, title_md, buy_p, sl_p, t1_p, t2_p, sig_obj, source, cap
             with st.expander("📋 Copy Signal"):
                 sym = sig_obj["symbol"]
                 copy_lines = [
-                    f"{sym}/USDT ({exch_name} - {source})",
+                    f"{badge_plain} — {sym}/USDT ({exch_name} - {source})",
                     f"Buy: {fmt_price(buy_p)}",
                     f"SL: {fmt_price(sl_p)}",
                     f"T1: {fmt_price(t1_p)}"
@@ -75,6 +75,7 @@ def render_mobile_mode(signals, rs_results, halal_coins, exchange_name, btc_safe
                 disc = "🟡 Watch"
             _compact_row(
                 f"main_{s['symbol']}",
+                f"{disc} ({sc}/5)",
                 f"{disc} **{s['symbol']}** `{sc}/5` (Vol {s['vol_ratio']}x)",
                 s["entry"], s["sl"], s["tp1"], s["tp2"],
                 s, "main", capital, fee_pct, (not btc_safe), exchange_name,
@@ -93,6 +94,7 @@ def render_mobile_mode(signals, rs_results, halal_coins, exchange_name, btc_safe
         for s in mom_conf[:8]:
             _compact_row(
                 f"mom_{s['symbol']}",
+                f"🟠 ⚡ Momentum (RSI {s.get('rsi_15m', '—')})",
                 f"🟠 ⚡ **{s['symbol']}** `RSI {s.get('rsi_15m', '—')}` · Vol `{s['vol_ratio']}x`",
                 s["entry"], s.get("mom2_sl", s["sl"]), s["mom_t1"], s.get("mom2_t1", s["mom_t1"]),
                 s, "MOM", capital, fee_pct, (not btc_safe), exchange_name,
@@ -111,6 +113,7 @@ def render_mobile_mode(signals, rs_results, halal_coins, exchange_name, btc_safe
         for s in mom_build[:8]:
             _compact_row(
                 f"momf_{s['symbol']}",
+                f"🟡 ⚡ Building Momentum (RSI {s.get('rsi_15m', '—')} - Unconfirmed)",
                 f"🟡 ⚡ **{s['symbol']}** `RSI {s.get('rsi_15m', '—')}` · Vol `{s['vol_ratio']}x`",
                 s["entry"], s["sl"], s["mom_t1"], s["mom_t1"],
                 s, "MOM-F", capital, fee_pct, (not btc_safe), exchange_name,
@@ -128,6 +131,7 @@ def render_mobile_mode(signals, rs_results, halal_coins, exchange_name, btc_safe
             if ms:
                 _compact_row(
                     f"rs_{sym}",
+                    f"🟣 🧭 RS Strength ({r['score']}/5)",
                     f"🟣 🧭 **{sym}** `RS {r['score']}/5` · 24h `{r['ret24']:+.1f}%`",
                     ms["entry"], ms["sl"], ms["tp1"], ms["tp2"],
                     ms, "RS", capital, fee_pct, (not btc_safe), exchange_name,
@@ -166,6 +170,7 @@ def render_mobile_mode(signals, rs_results, halal_coins, exchange_name, btc_safe
                     tsig = _build_top_trade_sig(item, exchange_name, fee_pct, t1_net, t2_net, (not btc_safe))
                     _compact_row(
                         f"top_{item['symbol']}",
+                        f"🔴 🚀 Top Mover ({item['chg24']:+.1f}%)",
                         f"🔴 🚀 **{item['symbol']}** `{item['chg24']:+.1f}%` · RSI(1h) `{item.get('rsi_1h', '—')}`",
                         tsig["entry"], tsig["sl"], tsig["t1"], tsig["t2"],
                         tsig, "TOP", capital, fee_pct, (not btc_safe), exchange_name,
