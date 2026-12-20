@@ -3,6 +3,7 @@ import requests
 import pandas as pd
 import time
 import hmac
+import random
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from engine import get_active_symbols, check_btc_guard, analyze_coin
 from ui_layout import HALAL_COINS_LIST, apply_theme, render_ticker, render_kpis
@@ -32,6 +33,8 @@ if "rs_results" not in st.session_state:
     st.session_state.rs_results = []
 if "last_scan_id" not in st.session_state:
     st.session_state.last_scan_id = ""
+if "last_scan_counts" not in st.session_state:
+    st.session_state.last_scan_counts = {"scanned": 0, "dead": 0, "new_listing": 0, "failed": 0}
 
 def _verify_credentials(u_in, p_in):
     try:
@@ -132,7 +135,27 @@ if losses_today >= 2:
 render_kpis(btc_status, target_t1_net, target_t2_net, capital, losses_today)
 st.write("")
 
-def _execute_watchlist_scan():
+def _log_scan_batches(live_results, scan_id, override_used):
+    # 1. Actionable setups: حد 10 فی اسکین
+    actionable_list = [r for r in live_results if r["actionable"] and (btc_safe or override_used)][:10]
+    for tp in actionable_list:
+        sig_source = "MOM" if tp.get("is_momentum") else "auto"
+        ps.add_trade(tp, capital, total_fee * 100, override_used=override_used, source=sig_source, scan_id=scan_id)
+
+    # 2. Shadow setups: ہر اسکین شدہ کوائن جس کا score >= 2 ہو مگر actionable نہ ہو
+    shadow_list = [r for r in live_results if int(r.get("score", 0)) >= 2 and not r.get("actionable")]
+    for sh in shadow_list:
+        ps.add_trade(sh, capital, total_fee * 100, override_used=override_used, source="shadow", scan_id=scan_id)
+
+    # 3. CTRL (Control): اسکین شدہ کوائنز میں سے 10 بے ترتیب (Random) کوائنز یکساں SL/TP اصولوں کے ساتھ
+    if live_results:
+        ctrl_sample = random.sample(live_results, min(10, len(live_results)))
+        for ct in ctrl_sample:
+            ps.add_trade(ct, capital, total_fee * 100, override_used=override_used, source="CTRL", scan_id=scan_id)
+
+    return actionable_list
+
+def _execute_watchlist_scan(override_used=False):
     t0 = time.time()
     scan_id = f"{exchange}-{int(t0)}"
     raw_list = list(dict.fromkeys([c.strip().upper() for c in coins_input.split(",") if c.strip()]))
@@ -151,15 +174,27 @@ def _execute_watchlist_scan():
                         res_item = apply_momentum_safeguards(res_item, total_fee * 100, df_15m=res_item.get('m15_df'), rsi_15m=res_item.get('rsi_15m'))
                     results.append(res_item)
 
-    if results:
-        dead_list = [r for r in results if r.get('dead')]
-        live_results = [r for r in results if not r.get('dead')]
-        live_results.sort(key=lambda x: (x.get('is_momentum', False), x['score'], x['pct'], x['q_vol']), reverse=True)
-        st.session_state.last_signals = live_results
-        st.session_state.last_dead = dead_list
-        st.session_state.last_scan_sec = round(time.time() - t0, 2)
-        st.session_state.last_scan_id = scan_id
+    dead_list = [r for r in results if r.get('dead') and r.get('status_type') == 'dead']
+    new_list = [r for r in results if r.get('dead') and r.get('status_type') == 'new listing']
+    failed_list = [r for r in results if r.get('dead') and r.get('status_type') == 'failed']
+    live_results = [r for r in results if not r.get('dead')]
 
+    live_results.sort(key=lambda x: (x.get('is_momentum', False), x['score'], x['pct'], x['q_vol']), reverse=True)
+    st.session_state.last_signals = live_results
+    st.session_state.last_dead = dead_list
+    st.session_state.last_new_listing = new_list
+    st.session_state.last_failed = failed_list
+    st.session_state.last_scan_sec = round(time.time() - t0, 2)
+    st.session_state.last_scan_id = scan_id
+    st.session_state.last_scan_counts = {
+        "scanned": len(live_results),
+        "dead": len(dead_list),
+        "new_listing": len(new_list),
+        "failed": len(failed_list),
+    }
+
+    if live_results:
+        _log_scan_batches(live_results, scan_id, override_used)
         if btc_1h_df is not None and len(btc_1h_df) >= 61:
             btc_closed = normalize_1h(btc_1h_df.iloc[:-1])
             coin_frames = {r['symbol']: r['h1_closed'] for r in live_results if 'h1_closed' in r and len(r['h1_closed']) >= 60}
@@ -167,12 +202,12 @@ def _execute_watchlist_scan():
 
 override_btc = False
 if not btc_safe:
-    st.warning("⚠️ BTC Guard is BEARISH: Trade entries are locked.")
+    st.warning("⚠️ BTC Guard is BEARISH or Feed Unavailable: Trade entries are locked.")
     override_btc = st.checkbox("Override BTC Guard & show entry prices anyway (At your own risk)", key="global_override_btc")
 
 if ui_mode == "🌱 Simple Lite Mode":
     if st.button(f"🔍 تازہ مارکیٹ اسکین چلائیں ({exchange})", type="primary", use_container_width=True, key="simple_scan_btn") or auto_scan:
-        _execute_watchlist_scan()
+        _execute_watchlist_scan(override_used=(not btc_safe and override_btc))
         if auto_scan:
             time.sleep(900)
             st.rerun()
@@ -210,7 +245,7 @@ with tab_scan:
                     m4.metric("Target 2 (T2)", clean_cell(fmt_price(s_res['tp2'])), f"price +{s_res['tp2_pct']:.2f}% | net +{s_res['tp2_net']:.2f}%")
                     st.caption(f"Est. Time: ~{s_res['est_h']}h (Alt: ~{s_res['est_hours_alt']}h)  |  Protocol: {clean_cell(s_res.get('note'))}")
             elif s_res and s_res.get('dead'):
-                st.warning(f"💀 {search_coin.upper()} is inactive / frozen ({s_res['dead_reason']}).")
+                st.warning(f"💀 {search_coin.upper()}: {s_res['dead_reason']}.")
             else:
                 st.warning(f"Symbol '{search_coin.upper()}' unavailable on {exchange}.")
 
@@ -220,40 +255,54 @@ with tab_scan:
     compact_view = b_col2.toggle("📋 Compact View", value=False, help="صرف کوائن، اسکور، انٹری، SL، T1 اور T2 دکھائیں")
 
     if run_clicked or auto_scan:
-        _execute_watchlist_scan()
+        _execute_watchlist_scan(override_used=(not btc_safe and override_btc))
+
+    if st.session_state.last_signals or st.session_state.get("last_failed") or st.session_state.get("last_dead"):
+        cnts = st.session_state.last_scan_counts
         live_results = st.session_state.last_signals
         dead_list = st.session_state.get("last_dead", [])
-        if live_results:
-            st.success(f"Completed: {len(live_results)} active pairs scanned in {st.session_state.get('last_scan_sec', 0)}s (Dead/Frozen excluded: {len(dead_list)})")
+        new_list = st.session_state.get("last_new_listing", [])
+        failed_list = st.session_state.get("last_failed", [])
+
+        st.success(
+            f"Completed in {st.session_state.get('last_scan_sec', 0)}s — "
+            f"Scanned: {cnts['scanned']} | Dead: {cnts['dead']} | "
+            f"New Listing: {cnts['new_listing']} | Failed: {cnts['failed']}"
+        )
+
+        e1, e2, e3 = st.columns(3)
+        with e1:
             if dead_list:
-                with st.expander(f"💀 Dead / Inactive Markets ({len(dead_list)})"):
+                with st.expander(f"💀 Dead / Inactive ({len(dead_list)})"):
                     st.dataframe(pd.DataFrame([{"Coin": clean_cell(d.get('symbol')), "Reason": clean_cell(d.get('dead_reason'))} for d in dead_list]), use_container_width=True, hide_index=True)
+        with e2:
+            if new_list:
+                with st.expander(f"🆕 New Listings ({len(new_list)})"):
+                    st.dataframe(pd.DataFrame([{"Coin": clean_cell(d.get('symbol')), "Reason": clean_cell(d.get('dead_reason'))} for d in new_list]), use_container_width=True, hide_index=True)
+        with e3:
+            if failed_list:
+                with st.expander(f"⚠️ Failed / Rate-Limited ({len(failed_list)})"):
+                    st.dataframe(pd.DataFrame([{"Coin": clean_cell(d.get('symbol')), "Reason": clean_cell(d.get('dead_reason'))} for d in failed_list]), use_container_width=True, hide_index=True)
 
-            top_signals = [r for r in live_results if r['actionable'] and (btc_safe or override_btc)][:3]
-            if top_signals:
-                st.markdown("#### ◈ Actionable OCO Trade Setups (Top 3)")
-                for tp in top_signals:
-                    sig_source = "MOM" if tp.get("is_momentum") else "auto"
-                    ps.add_trade(tp, capital, total_fee * 100, override_used=(not btc_safe), source=sig_source, scan_id=st.session_state.last_scan_id)
-                    with st.container(border=True):
-                        st.markdown(f"**{tp['display']}**  —  `{tp['cap']}`")
-                        c_a, c_b, c_c, c_d = st.columns(4)
-                        c_a.metric("Buy Entry", clean_cell(fmt_price(tp['entry'])), f"{tp['qty']:.2f} units")
-                        c_b.metric("SL Trigger", clean_cell(fmt_price(tp['sl'])), f"-{tp['sl_pct']:.2f}%", delta_color="inverse")
-                        c_c.metric("TP1 (T1)", clean_cell(fmt_price(tp['tp1'])), f"price +{tp['tp1_pct']:.2f}% | net +{tp['tp1_net']:.2f}%")
-                        c_d.metric("TP2 (T2)", clean_cell(fmt_price(tp['tp2'])), f"price +{tp['tp2_pct']:.2f}% | net +{tp['tp2_net']:.2f}%")
-                        st.caption(f"Est. Time: ~{tp['est_h']}h (Alt: ~{tp['est_hours_alt']}h)  |  {clean_cell(tp.get('note'))}")
-        else:
-            st.warning("No active feed data returned.")
+        top_signals = [r for r in live_results if r['actionable'] and (btc_safe or override_btc)][:10]
+        if top_signals:
+            st.markdown(f"#### ◈ Actionable OCO Trade Setups (Top {len(top_signals)})")
+            for tp in top_signals:
+                with st.container(border=True):
+                    st.markdown(f"**{tp['display']}**  —  `{tp['cap']}`")
+                    c_a, c_b, c_c, c_d = st.columns(4)
+                    c_a.metric("Buy Entry", clean_cell(fmt_price(tp['entry'])), f"{tp['qty']:.2f} units")
+                    c_b.metric("SL Trigger", clean_cell(fmt_price(tp['sl'])), f"-{tp['sl_pct']:.2f}%", delta_color="inverse")
+                    c_c.metric("TP1 (T1)", clean_cell(fmt_price(tp['tp1'])), f"price +{tp['tp1_pct']:.2f}% | net +{tp['tp1_net']:.2f}%")
+                    c_d.metric("TP2 (T2)", clean_cell(fmt_price(tp['tp2'])), f"price +{tp['tp2_pct']:.2f}% | net +{tp['tp2_net']:.2f}%")
+                    st.caption(f"Est. Time: ~{tp['est_h']}h (Alt: ~{tp['est_hours_alt']}h)  |  {clean_cell(tp.get('note'))}")
 
-        if auto_scan:
+        if auto_scan and run_clicked:
             time.sleep(900)
             st.rerun()
-
-    if st.session_state.last_signals:
         show_levels = btc_safe or override_btc
-        liquid_results = [r for r in st.session_state.last_signals if float(r.get('vol_ratio', 0) or 0) >= 1.0]
-        low_vol_results = [r for r in st.session_state.last_signals if float(r.get('vol_ratio', 0) or 0) < 1.0]
+        liquid_results = [r for r in live_results if float(r.get('vol_ratio', 0) or 0) >= 1.0]
+        low_vol_results = [r for r in live_results if float(r.get('vol_ratio', 0) or 0) < 1.0]
 
         rows = []
         for r in liquid_results:
@@ -328,20 +377,22 @@ with tab_paper:
     render_paper_tab(st.session_state.last_signals, total_fee * 100, capital, override_btc)
 
 with tab_perf:
-    st.markdown("#### ▣ Signal Tracker (Auto-Logged & MOM Setups)")
-    if st.button("🔄 Audit Auto-Logged Signals Now", type="primary"):
-        n1, errs1 = ps.refresh_open_trades(source_filter="auto")
-        n2, errs2 = ps.refresh_open_trades(source_filter="MOM")
-        n3, errs3 = ps.refresh_open_trades(source_filter="MOM2")
-        st.success(f"Audited {n1 + n2 + n3} auto-logged signals (Regular: {n1}, MOM: {n2}, MOM2: {n3}).")
-        for e in (errs1 + errs2 + errs3):
+    st.markdown("#### ▣ Signal Tracker (Auto, MOM, Shadow & Control)")
+    if st.button("🔄 Audit Auto, Shadow & Control Signals Now", type="primary"):
+        total_checked, all_errs = 0, []
+        for s_flt in ["auto", "MOM", "MOM2", "shadow", "CTRL"]:
+            n_c, errs_c = ps.refresh_open_trades(source_filter=s_flt)
+            total_checked += n_c
+            all_errs.extend(errs_c)
+        st.success(f"Audited {total_checked} tracked signals across Auto, MOM, Shadow, and CTRL.")
+        for e in all_errs:
             st.warning(e)
 
     all_df = ps.load()
-    auto_df = all_df[all_df["source"].isin(["auto", "MOM", "MOM2"])].copy()
+    auto_df = all_df[all_df["source"].isin(["auto", "MOM", "MOM2", "shadow", "CTRL"])].copy()
     if not auto_df.empty:
-        st.dataframe(auto_df[["opened_at", "exchange", "source", "model_version", "eval_version", "override", "symbol", "tier",
-                              "score_pts", "t1_status", "t1_pnl_pct", "t2_status", "t2_pnl_pct"]].fillna("—"),
+        st.dataframe(auto_df[["opened_at", "exchange", "source", "model_version", "eval_version", "passed_filters",
+                              "filter_reason", "symbol", "tier", "score_pts", "t1_status", "t1_pnl_pct", "t2_status", "t2_pnl_pct"]].fillna("—"),
                      use_container_width=True, hide_index=True)
     else:
-        st.info("ابھی کوئی آٹو سگنل ریکارڈ نہیں ہوا۔")
+        st.info("ابھی کوئی آٹو یا کنٹرول سگنل ریکارڈ نہیں ہوا۔")
