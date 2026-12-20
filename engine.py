@@ -221,6 +221,17 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     if d_reason:
         return {"coin": sym, "symbol": sym, "dead": True, "status_type": "dead", "dead_reason": d_reason}
 
+    # صرف ریکارڈنگ کے لیے 1h والیوم میٹرکس (اسکور، ٹائر یا فلٹر میں استعمال نہیں ہوتے)
+    v1h_series = h1_closed["volume"].dropna()
+    if len(v1h_series) >= 2:
+        last_1h_vol = float(v1h_series.iloc[-1])
+        prev_24_med = float(v1h_series.iloc[-25:-1].median())
+        vol_ratio_1h = round(last_1h_vol / prev_24_med, 2) if prev_24_med > 0 else 1.0
+        prev_72 = v1h_series.iloc[-73:-1]
+        vol_pct_1h = round(float((prev_72 < last_1h_vol).mean() * 100.0), 1) if len(prev_72) > 0 else 50.0
+    else:
+        vol_ratio_1h, vol_pct_1h = "", ""
+
     ranges = {"15m": (55, 65), "30m": (53, 63), "1h": (50, 62), "4h": (48, 60), "1d": (45, 58)}
     score, tf_details, tf_ok, tf_data = 0, [], [], {}
     for tf, (low_r, high_r) in ranges.items():
@@ -332,7 +343,6 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         flag_list.append("low_vol")
     flags_str = ";".join(flag_list)
 
-    # Shadow لاگنگ کے لیے فلٹر کی وجہ
     block_reasons = []
     if not btc_safe and not bearish_smart_ok:
         block_reasons.append("smart_bearish_filter")
@@ -382,7 +392,9 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         "is_momentum": is_momentum, "mom_t1": mom_t1, "mom2_sl": mom2_sl, "mom2_t1": mom2_t1,
         "mom_fresh_dist": mom_fresh_dist,
         "is_bull_runner": is_bull_runner, "bearish_smart_ok": bearish_smart_ok,
-        "tf_ok": tf_ok, "vol_ratio": round(vol_ratio, 2), "fee_pct": round(total_fee * 100, 3),
+        "tf_ok": tf_ok, "vol_ratio": round(vol_ratio, 2),
+        "vol_ratio_1h": vol_ratio_1h, "vol_pct_1h": vol_pct_1h,
+        "fee_pct": round(total_fee * 100, 3),
         "entry": live_entry, "sl": sl, "sl_pct": sl_pct,
         "t1": tp1, "tp1": tp1, "tp1_pct": ((tp1-live_entry)/live_entry)*100, "tp1_net": t1_net * 100,
         "t2": tp2, "tp2": tp2, "tp2_pct": tp2_dist_pct, "tp2_net": t2_net * 100,
