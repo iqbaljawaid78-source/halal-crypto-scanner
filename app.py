@@ -283,18 +283,30 @@ with tab_market:
                         ex_rows.append({"Coin": clean_cell(d.get('symbol')), "Type": "Failed", "Reason": clean_cell(d.get('dead_reason'))})
                     st.dataframe(pd.DataFrame(ex_rows), use_container_width=True, hide_index=True)
 
-            top_signals = [r for r in live_results if r['actionable'] and (btc_safe or override_btc)][:10]
+                        top_signals = [r for r in live_results if r['actionable'] and (btc_safe or override_btc)][:10]
             if top_signals:
                 st.markdown(f"#### ◈ Actionable OCO Setups (Top {len(top_signals)})")
                 for tp in top_signals:
+                    sc = int(tp.get("score", 0))
+                    if tp.get("is_momentum"):
+                        disc = "🟡 ⚡ Momentum"
+                    elif sc >= 5:
+                        disc = "🟢 Optimal (5/5)"
+                    elif sc == 4:
+                        disc = "🔵 Strong (4/5)"
+                    else:
+                        disc = f"🟠 Watch ({sc}/5)"
+                    trend_badge = " · 🟣 Strong trend (unvalidated)" if (tp.get("is_bull_runner") and sc >= 3) else ""
+
                     with st.container(border=True):
-                        st.markdown(f"**{tp['display']}**  —  `{tp['cap']}`")
+                        st.markdown(f"**{disc} — {tp['display']}**{trend_badge}  |  `{tp['cap']}`")
                         c_a, c_b, c_c, c_d = st.columns(4)
                         c_a.metric("Buy Entry", clean_cell(fmt_price(tp['entry'])), f"{tp['qty']:.2f} units")
                         c_b.metric("SL Trigger", clean_cell(fmt_price(tp['sl'])), f"-{tp['sl_pct']:.2f}%", delta_color="inverse")
                         c_c.metric("TP1 (T1)", clean_cell(fmt_price(tp['tp1'])), f"price +{tp['tp1_pct']:.2f}% | net +{tp['tp1_net']:.2f}%")
                         c_d.metric("TP2 (T2)", clean_cell(fmt_price(tp['tp2'])), f"price +{tp['tp2_pct']:.2f}% | net +{tp['tp2_net']:.2f}%")
                         st.caption(f"Est. Time: ~{tp['est_h']}h (Alt: ~{tp['est_hours_alt']}h)  |  {clean_cell(tp.get('note'))}")
+
 
             if auto_scan and run_clicked:
                 time.sleep(900)
