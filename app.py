@@ -136,15 +136,16 @@ render_kpis(btc_status, target_t1_net, target_t2_net, capital, losses_today)
 st.write("")
 
 def _log_scan_batches(live_results, scan_id, override_used):
-    # 1. Actionable setups: حد 10 فی اسکین
+    # 1. Actionable setups: زیادہ سے زیادہ 10 فی اسکین
     actionable_list = [r for r in live_results if r["actionable"] and (btc_safe or override_used)][:10]
     for tp in actionable_list:
         sig_source = "MOM" if tp.get("is_momentum") else "auto"
         ps.add_trade(tp, capital, total_fee * 100, override_used=override_used, source=sig_source, scan_id=scan_id)
 
-    # 2. Shadow setups: ہر اسکین شدہ کوائن جس کا score >= 2 ہو مگر actionable نہ ہو
-    shadow_list = [r for r in live_results if int(r.get("score", 0)) >= 2 and not r.get("actionable")]
-    for sh in shadow_list:
+    # 2. Shadow setups: score >= 2 مگر actionable نہ ہو — زیادہ سے زیادہ 15 فی اسکین (زیادہ اسکور پہلے)
+    shadow_candidates = [r for r in live_results if int(r.get("score", 0)) >= 2 and not r.get("actionable")]
+    shadow_candidates.sort(key=lambda x: (int(x.get("score", 0)), float(x.get("pct", 0))), reverse=True)
+    for sh in shadow_candidates[:15]:
         ps.add_trade(sh, capital, total_fee * 100, override_used=override_used, source="shadow", scan_id=scan_id)
 
     # 3. CTRL (Control): اسکین شدہ کوائنز میں سے 10 بے ترتیب (Random) کوائنز یکساں SL/TP اصولوں کے ساتھ
