@@ -17,6 +17,7 @@ from market_health import normalize_1h
 from top_movers import render_top_movers_tab
 from momentum_guard import apply_momentum_safeguards
 from simple_view import render_simple_mode
+from mobile_view import render_mobile_mode
 
 st.set_page_config(page_title="Shariah Quant Terminal", page_icon="◈", layout="wide")
 apply_theme()
@@ -116,13 +117,13 @@ with st.sidebar:
 btc_safe, btc_status, btc_1h_df = check_btc_guard(exchange)
 render_ticker(exchange, btc_status, target_t1_net, target_t2_net)
 
-h_left, h_right = st.columns([3, 1.6])
+h_left, h_right = st.columns([2.5, 2.2])
 with h_left:
     st.markdown(f"## ◈ Shariah Quant Terminal — `{exchange}`")
 with h_right:
     ui_mode = st.radio(
         "View Mode",
-        ["🖥️ Pro Terminal", "🌱 Simple Lite Mode"],
+        ["🖥️ Pro Terminal", "🌱 Simple Lite Mode", "📱 Mobile"],
         horizontal=True,
         label_visibility="collapsed",
         key="app_ui_mode"
@@ -132,8 +133,9 @@ if losses_today >= 2:
     st.error("CIRCUIT BREAKER ACTIVE: 2 Stop-Losses recorded today. New entries suspended.")
     st.stop()
 
-render_kpis(btc_status, target_t1_net, target_t2_net, capital, losses_today)
-st.write("")
+if ui_mode != "📱 Mobile":
+    render_kpis(btc_status, target_t1_net, target_t2_net, capital, losses_today)
+    st.write("")
 
 def _log_scan_batches(live_results, scan_id, override_used):
     actionable_list = [r for r in live_results if r["actionable"] and (btc_safe or override_used)][:10]
@@ -202,6 +204,29 @@ override_btc = False
 if not btc_safe:
     st.warning("⚠️ BTC Guard is BEARISH or Feed Unavailable: Trade entries are locked.")
     override_btc = st.checkbox("Override BTC Guard & show entry prices anyway (At your own risk)", key="global_override_btc")
+
+if ui_mode == "📱 Mobile":
+    if st.button(f"🔍 Scan ({exchange})", type="primary", use_container_width=True, key="mob_scan_btn") or auto_scan:
+        _execute_watchlist_scan(override_used=(not btc_safe and override_btc))
+        if auto_scan:
+            time.sleep(900)
+            st.rerun()
+
+    watchlist_coins = [c.strip().upper() for c in coins_input.split(",") if c.strip()]
+    render_mobile_mode(
+        st.session_state.last_signals,
+        st.session_state.rs_results,
+        watchlist_coins,
+        exchange_name=exchange,
+        btc_safe=btc_safe,
+        btc_status=btc_status,
+        capital=capital,
+        fee_pct=total_fee * 100,
+        t1_net=target_t1_net,
+        t2_net=target_t2_net,
+        override_btc=override_btc
+    )
+    st.stop()
 
 if ui_mode == "🌱 Simple Lite Mode":
     if st.button(f"🔍 تازہ مارکیٹ اسکین چلائیں ({exchange})", type="primary", use_container_width=True, key="simple_scan_btn") or auto_scan:
