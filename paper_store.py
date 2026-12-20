@@ -1,6 +1,7 @@
 import os
 import time
 from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import pandas as pd
 from paper_engine import fetch_candles, evaluate
 from engine import MODEL_VERSION
@@ -9,7 +10,8 @@ FILE = "paper_trades.csv"
 COLS = [
     "id", "symbol", "exchange", "source", "model_version", "eval_version", "scan_id",
     "opened_at", "entry", "sl", "t1", "t2", "exit_target", "est_hours", "est_hours_alt",
-    "score_n", "score_pts", "tier", "btc_state", "override", "vol_ratio",
+    "score_n", "score_pts", "tier", "btc_state", "override",
+    "vol_ratio", "vol_ratio_1h", "vol_pct_1h",
     "passed_filters", "filter_reason", "flags", "rsi_15m", "adx_1h", "atr1h_pct",
     "candles_used", "last_candle_time",
     "capital", "fee_pct", "status", "closed_at", "exit_price", "hit_hours",
@@ -62,7 +64,7 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id
     if ((df["symbol"] == sig["symbol"]) & (df["status"] == "OPEN") & (df["source"] == source)).any():
         return False, "اس کوائن کا پریکٹس ٹریڈ پہلے سے کھلا ہے۔"
 
-    # ہر سورس کے لیے فی کوائن 4 گھنٹے (14400 سیکنڈ) میں زیادہ سے زیادہ 1 نیا ٹریڈ
+    # 4 گھنٹے (14400 سیکنڈ) کا کول ڈاؤن فی (coin, source) جوڑے پر
     recent = df[(df["symbol"] == sig["symbol"]) & (df["source"] == source)]
     for _, r in recent.iterrows():
         try:
@@ -94,6 +96,8 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id
         "btc_state": str(sig.get("btc_state", "UNKNOWN")),
         "override": str(ov_val),
         "vol_ratio": str(sig.get("vol_ratio", "")),
+        "vol_ratio_1h": str(sig.get("vol_ratio_1h", "")),
+        "vol_pct_1h": str(sig.get("vol_pct_1h", "")),
         "passed_filters": str(sig.get("passed_filters", "")),
         "filter_reason": str(sig.get("filter_reason", "")),
         "flags": str(sig.get("flags", "")),
@@ -112,18 +116,51 @@ def refresh_open_trades(source_filter=None):
     df = load()
     done, errors = 0, []
     mask = (df["status"] == "OPEN") if not source_filter else ((df["status"] == "OPEN") & (df["source"] == source_filter))
-    for i, r in df[mask].iterrows():
+    open_rows = df[mask]
+    if open_rows.empty:
+        return 0, []
+
+    # ہر (symbol, exchange) کے لیے سب سے پرانا opened_at نکالیں تاکہ کینڈلز صرف ایک بار فیچ ہوں
+    earliest_by_pair = {}
+    for _, r in open_rows.iterrows():
+        pair = (r["symbol"], r["exchange"])
         try:
-            opened = datetime.fromisoformat(r["opened_at"])
-            candles = fetch_candles(r["symbol"], r["exchange"], opened)
-            res = evaluate(r.to_dict(), candles, now_utc())
-            if res.get("candles_used", 0) == 0:
+            op_dt = datetime.fromisoformat(r["opened_at"])
+        except Exception:
+            continue
+        if pair not in earliest_by_pair or op_dt < earliest_by_pair[pair]:
+            earliest_by_pair[pair] = op_dt
+
+    candles_cache = {}
+    fetch_errors = {}
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        futs = {ex.submit(fetch_candles, sym, exch, dt): (sym, exch) for (sym, exch), dt in earliest_by_pair.items()}
+        for f in as_completed(futs):
+            pair = futs[f]
+            try:
+                candles_cache[pair] = f.result()
+            except Exception as e:
+                fetch_errors[pair] = str(e)
+
+    eval_now = now_utc()
+    no_candle_syms = set()
+    for i, r in open_rows.iterrows():
+        pair = (r["symbol"], r["exchange"])
+        if pair in fetch_errors:
+            errors.append(f"{r['symbol']}: {fetch_errors[pair]}")
+            continue
+        try:
+            candles = candles_cache.get(pair, [])
+            res = evaluate(r.to_dict(), candles, eval_now)
+            if res.get("candles_used", 0) == 0 and r["symbol"] not in no_candle_syms:
+                no_candle_syms.add(r["symbol"])
                 errors.append(f"{r['symbol']}: ابھی تک کوئی نئی کینڈل موصول نہیں ہوئی۔")
             for k, v in res.items():
                 df.at[i, k] = str(v) if v != "" else ""
             done += 1
         except Exception as e:
             errors.append(f"{r['symbol']}: {e}")
+
     save(df)
     return done, errors
 
