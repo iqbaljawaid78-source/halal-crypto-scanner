@@ -34,6 +34,18 @@ def _compact_row(key_id, title_md, buy_p, sl_p, t1_p, t2_p, sig_obj, source, cap
                     ok, msg = ps.add_trade(s_copy, capital, fee_pct, override_used=override_used, source=source)
                     st.toast(msg, icon="✅" if ok else "⚠️")
 
+            with st.expander("📋 Copy Signal"):
+                sym = sig_obj["symbol"]
+                copy_lines = [
+                    f"{sym}/USDT ({exch_name} - {source})",
+                    f"Buy: {fmt_price(buy_p)}",
+                    f"SL: {fmt_price(sl_p)}",
+                    f"T1: {fmt_price(t1_p)}"
+                ]
+                if t2_p and t2_p != t1_p:
+                    copy_lines.append(f"T2: {fmt_price(t2_p)}")
+                st.code("\n".join(copy_lines), language="text")
+
 def render_mobile_mode(signals, rs_results, halal_coins, exchange_name, btc_safe, btc_status, capital, fee_pct, t1_net, t2_net, override_btc=False):
     st.caption(f"📱 **Mobile Compact** | {btc_status} | کیپیٹل: `${capital:.0f}`")
 
