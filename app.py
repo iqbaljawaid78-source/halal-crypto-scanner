@@ -283,7 +283,7 @@ with tab_market:
                         ex_rows.append({"Coin": clean_cell(d.get('symbol')), "Type": "Failed", "Reason": clean_cell(d.get('dead_reason'))})
                     st.dataframe(pd.DataFrame(ex_rows), use_container_width=True, hide_index=True)
 
-                        top_signals = [r for r in live_results if r['actionable'] and (btc_safe or override_btc)][:10]
+            top_signals = [r for r in live_results if r['actionable'] and (btc_safe or override_btc)][:10]
             if top_signals:
                 st.markdown(f"#### ◈ Actionable OCO Setups (Top {len(top_signals)})")
                 for tp in top_signals:
@@ -306,7 +306,6 @@ with tab_market:
                         c_c.metric("TP1 (T1)", clean_cell(fmt_price(tp['tp1'])), f"price +{tp['tp1_pct']:.2f}% | net +{tp['tp1_net']:.2f}%")
                         c_d.metric("TP2 (T2)", clean_cell(fmt_price(tp['tp2'])), f"price +{tp['tp2_pct']:.2f}% | net +{tp['tp2_net']:.2f}%")
                         st.caption(f"Est. Time: ~{tp['est_h']}h (Alt: ~{tp['est_hours_alt']}h)  |  {clean_cell(tp.get('note'))}")
-
 
             if auto_scan and run_clicked:
                 time.sleep(900)
