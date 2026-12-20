@@ -10,7 +10,7 @@ COLS = [
     "id", "symbol", "exchange", "source", "model_version", "eval_version", "scan_id",
     "opened_at", "entry", "sl", "t1", "t2", "exit_target", "est_hours", "est_hours_alt",
     "score_n", "score_pts", "tier", "btc_state", "override", "vol_ratio",
-    "flags", "rsi_15m", "adx_1h", "atr1h_pct",
+    "passed_filters", "filter_reason", "flags", "rsi_15m", "adx_1h", "atr1h_pct",
     "candles_used", "last_candle_time",
     "capital", "fee_pct", "status", "closed_at", "exit_price", "hit_hours",
     "pnl_pct", "pnl_usdt", "runup_pct", "drawdown_pct", "time_verdict",
@@ -31,7 +31,7 @@ def normalize_df(df):
     df["override"] = df["override"].replace("", "OFF")
     df["btc_state"] = df["btc_state"].replace("", "UNKNOWN")
     for i, r in df.iterrows():
-        if r["t1_status"] == "" and r["status"] in ("TP", "SL", "EXPIRED"):
+        if r["t1_status"] == "" and r["status"] in ("TP", "SL", "EXPIRED", "BE"):
             df.at[i, "t1_status"] = r["status"]
             df.at[i, "t1_pnl_pct"] = r["pnl_pct"]
             df.at[i, "t1_pnl_usdt"] = r["pnl_usdt"]
@@ -61,14 +61,15 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id
     df = load()
     if ((df["symbol"] == sig["symbol"]) & (df["status"] == "OPEN") & (df["source"] == source)).any():
         return False, "اس کوائن کا پریکٹس ٹریڈ پہلے سے کھلا ہے۔"
-    if source == "auto":
-        recent = df[(df["symbol"] == sig["symbol"]) & (df["source"] == "auto")]
-        for _, r in recent.iterrows():
-            try:
-                if (now_utc() - datetime.fromisoformat(r["opened_at"])).total_seconds() < 14400:
-                    return False, "Duplicate within 4h"
-            except Exception:
-                pass
+
+    # ہر سورس کے لیے فی کوائن 4 گھنٹے (14400 سیکنڈ) میں زیادہ سے زیادہ 1 نیا ٹریڈ
+    recent = df[(df["symbol"] == sig["symbol"]) & (df["source"] == source)]
+    for _, r in recent.iterrows():
+        try:
+            if (now_utc() - datetime.fromisoformat(r["opened_at"])).total_seconds() < 14400:
+                return False, "Duplicate within 4h"
+        except Exception:
+            pass
 
     ov_val = sig.get("override_tag")
     if not ov_val:
@@ -93,6 +94,8 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id
         "btc_state": str(sig.get("btc_state", "UNKNOWN")),
         "override": str(ov_val),
         "vol_ratio": str(sig.get("vol_ratio", "")),
+        "passed_filters": str(sig.get("passed_filters", "")),
+        "filter_reason": str(sig.get("filter_reason", "")),
         "flags": str(sig.get("flags", "")),
         "rsi_15m": str(sig.get("rsi_15m", "")),
         "adx_1h": str(sig.get("adx_1h", "")),
@@ -123,3 +126,4 @@ def refresh_open_trades(source_filter=None):
             errors.append(f"{r['symbol']}: {e}")
     save(df)
     return done, errors
+
