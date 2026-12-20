@@ -156,8 +156,8 @@ def render_audit(closed_df):
     with st.expander(f"🪙 کوائنز کے لحاظ سے مکمل جدول ({len(coin_df)} Coins)"):
         st.dataframe(coin_df, use_container_width=True, hide_index=True)
 
-    # 4. کیٹیگری کے لحاظ سے الگ الگ آڈٹ
-    st.markdown("##### 📂 کیٹیگری کے لحاظ سے کارکردگی (Category Breakdown)")
+    # 4. کیٹیگری کے لحاظ سے الگ الگ آڈٹ (بشمول Shadow اور CTRL گروپس)
+    st.markdown("##### 📂 کیٹیگری اور کنٹرول موازنہ (Category & Control Audit)")
 
     src_col = df["source"].astype(str)
     btc_col = df["btc_state"].astype(str).str.upper()
@@ -165,12 +165,14 @@ def render_audit(closed_df):
     categories = [
         ("🟢 Bullish Market Setups", df[btc_col == "BULLISH"]),
         ("🔴 Bearish Market Setups", df[btc_col == "BEARISH"]),
+        ("📌 Actionable Scanner (Auto/Main)", df[src_col.isin(["auto", "main", "legacy"])]),
+        ("👥 Shadow (Score >= 2, Rejected)", df[src_col == "shadow"]),
+        ("🎲 CTRL (10 Random Baseline)", df[src_col == "CTRL"]),
         ("⚡ Momentum MOM (1.0% / SL 1.5%)", df[src_col.isin(["MOM", "momentum"])]),
         ("⚡ Momentum MOM2 (1.2% / SL 1.0%)", df[src_col == "MOM2"]),
         ("⚡ Momentum MOM-F (Unconfirmed)", df[src_col == "MOM-F"]),
         ("🧭 BTC-Independent (RS)", df[src_col == "RS"]),
         ("🚀 Top Movers (TOP)", df[src_col == "TOP"]),
-        ("📌 Standard Scanner (Auto/Main)", df[src_col.isin(["auto", "main", "legacy"])]),
     ]
 
     cat_rows = []
@@ -190,6 +192,8 @@ def render_audit(closed_df):
         c_disp["symbol"] = df["symbol"]
         c_disp["source"] = df["source"]
         c_disp["eval"] = df["eval_version"].replace("", "—")
+        c_disp["passed"] = df["passed_filters"].replace("", "—")
+        c_disp["reason"] = df["filter_reason"].replace("", "—")
         c_disp["btc"] = df["btc_state"]
         c_disp["status"] = df["status"]
         c_disp["t1_status"] = df["t1_status"]
