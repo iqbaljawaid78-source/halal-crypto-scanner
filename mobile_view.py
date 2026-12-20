@@ -1,0 +1,147 @@
+import streamlit as st
+from helpers import fmt_price
+import paper_store as ps
+from top_movers import fetch_24h_tickers, fetch_1h_health_and_rsi, _build_top_trade_sig, format_mover_price
+import movers_enrich
+
+def _exch_url(symbol, exchange_name):
+    s = symbol.strip().upper()
+    if exchange_name == "KuCoin":
+        return "https://www." + "kucoin" + f".com/trade/{s}-USDT"
+    elif exchange_name == "MEXC":
+        return "https://www." + "mexc" + f".com/exchange/{s}_USDT"
+    return "https://www." + "binance" + f".com/en/trade/{s}_USDT?type=spot"
+
+def _compact_row(key_id, title_md, buy_p, sl_p, t1_p, t2_p, sig_obj, source, capital, fee_pct, override_used, exch_name, locked=False):
+    with st.container(border=True):
+        c1, c2 = st.columns([3.2, 1.3])
+        if locked:
+            c1.markdown(f"{title_md}  \n🔒 *BTC Bearish — انٹری لاک*")
+        else:
+            t2_txt = f" | T2 `{fmt_price(t2_p)}`" if (t2_p and t2_p != t1_p) else ""
+            c1.markdown(
+                f"{title_md}  \n"
+                f"Buy `{fmt_price(buy_p)}` | SL `{fmt_price(sl_p)}` | T1 `{fmt_price(t1_p)}`{t2_txt}"
+            )
+            with c2:
+                b1, b2 = st.columns(2)
+                b1.link_button("🌐", _exch_url(sig_obj["symbol"], exch_name), help=f"{exch_name} پر کھولیں", use_container_width=True)
+                if b2.button("🧪", key=f"mob_pt_{key_id}", help="پریکٹس ٹریڈ لگائیں", use_container_width=True):
+                    s_copy = dict(sig_obj)
+                    s_copy["sl"] = sl_p
+                    s_copy["t1"] = t1_p
+                    s_copy["t2"] = t2_p if t2_p else t1_p
+                    ok, msg = ps.add_trade(s_copy, capital, fee_pct, override_used=override_used, source=source)
+                    st.toast(msg, icon="✅" if ok else "⚠️")
+
+def render_mobile_mode(signals, rs_results, halal_coins, exchange_name, btc_safe, btc_status, capital, fee_pct, t1_net, t2_net, override_btc=False):
+    st.caption(f"📱 **Mobile Compact** | {btc_status} | کیپیٹل: `${capital:.0f}`")
+
+    if not signals:
+        st.info("اوپر **🔍 Scan** بٹن دبائیں۔")
+        return
+
+    allow_entry = btc_safe or override_btc
+
+    # 1. مین ایکشن ایبل سگنلز (4/5 & 5/5)
+    main_picks = [s for s in signals if int(s.get("score", 0)) >= 4 and not s.get("is_momentum") and float(s.get("vol_ratio", 0) or 0) >= 1.0][:5]
+    if main_picks:
+        st.markdown("**🎯 Top Signals (4/5 – 5/5)**")
+        for s in main_picks:
+            disc = "🟢" if int(s.get("score", 0)) >= 5 else "🔵"
+            _compact_row(
+                f"main_{s['symbol']}",
+                f"{disc} **{s['symbol']}** `{s['score']}/5` (Vol {s['vol_ratio']}x)",
+                s["entry"], s["sl"], s["tp1"], s["tp2"],
+                s, "main", capital, fee_pct, (not btc_safe), exchange_name,
+                locked=(not allow_entry)
+            )
+
+    # 2. تصدیق شدہ Momentum (MOM / MOM2) یا Building Momentum (MOM-F, RSI >= 58)
+    mom_conf = [s for s in signals if s.get("is_momentum")]
+    if mom_conf:
+        mom_conf.sort(key=lambda x: (
+            float(x.get("rsi_15m", 99) or 99) > 70.0,
+            abs(float(x.get("rsi_15m", 99) or 99) - 65.0),
+            -float(x.get("vol_ratio", 0) or 0)
+        ))
+        st.markdown("**⚡ Momentum Scalp (Confirmed)**")
+        for s in mom_conf[:5]:
+            _compact_row(
+                f"mom_{s['symbol']}",
+                f"⚡ **{s['symbol']}** `RSI {s.get('rsi_15m', '—')}` · Vol `{s['vol_ratio']}x`",
+                s["entry"], s.get("mom2_sl", s["sl"]), s["mom_t1"], s.get("mom2_t1", s["mom_t1"]),
+                s, "MOM", capital, fee_pct, (not btc_safe), exchange_name,
+                locked=(not allow_entry)
+            )
+    else:
+        mom_build = [
+            s for s in signals
+            if float(s.get("rsi_15m", 0) or 0) >= 58.0 and float(s.get("vol_ratio", 0) or 0) >= 1.2
+        ]
+        mom_build.sort(key=lambda x: (-float(x.get("rsi_15m", 0) or 0), -float(x.get("vol_ratio", 0) or 0)))
+        if mom_build:
+            st.markdown("**⚡ Building Momentum (RSI ≥ 58)** — *not a confirmed signal*")
+            for s in mom_build[:4]:
+                _compact_row(
+                    f"momf_{s['symbol']}",
+                    f"⚡ **{s['symbol']}** `RSI {s.get('rsi_15m', '—')}` · Vol `{s['vol_ratio']}x`",
+                    s["entry"], s["sl"], s["mom_t1"], s["mom_t1"],
+                    s, "MOM-F", capital, fee_pct, (not btc_safe), exchange_name,
+                    locked=(not allow_entry)
+                )
+
+    # 3. BTC-Independent Strength (RS)
+    sig_map = {s["symbol"]: s for s in signals}
+    rs_picks = [r for r in (rs_results or []) if int(r.get("score", 0)) >= 3 and "low volume" not in r.get("flags", [])][:4]
+    if rs_picks:
+        st.markdown("**🧭 BTC-Independent Strength (RS)**")
+        for r in rs_picks:
+            sym = r["symbol"]
+            ms = sig_map.get(sym)
+            if ms:
+                _compact_row(
+                    f"rs_{sym}",
+                    f"🧭 **{sym}** `RS {r['score']}/5` · 24h `{r['ret24']:+.1f}%`",
+                    ms["entry"], ms["sl"], ms["tp1"], ms["tp2"],
+                    ms, "RS", capital, fee_pct, (not btc_safe), exchange_name,
+                    locked=(not allow_entry)
+                )
+
+    # 4. Top Movers (خاص طور پر BTC Bearish میں یا تیز مارکیٹ میں)
+    all_tickers, _, _ = fetch_24h_tickers(exchange_name)
+    if all_tickers:
+        btc_chg = float(all_tickers.get("BTC", {}).get("chg24", 0.0))
+        wl = set(c.strip().upper().replace("USDT", "") for c in halal_coins if c.strip())
+        my_raw = [
+            {"symbol": sym, "price": d["price"], "chg24": d["chg24"], "vol_usdt": d["vol_usdt"], "high24": d["high24"], "low24": d["low24"]}
+            for sym, d in all_tickers.items()
+            if sym in wl and d["price"] > 0 and d["vol_usdt"] >= 1_000_000 and d["chg24"] > 2.0
+        ]
+        if my_raw:
+            enriched = movers_enrich.enrich(my_raw, btc_chg, min_vol=1_000_000)
+            enriched.sort(key=lambda x: x["chg24"], reverse=True)
+            clean_movers = []
+            for item in enriched[:8]:
+                flags_str = str(item.get("flags", ""))
+                if any(f in flags_str for f in ("thin", "spike-fade", "extended")):
+                    continue
+                d_res, rsi1h, atr1h, adx1h = fetch_1h_health_and_rsi(item["symbol"], exchange_name)
+                if d_res or (rsi1h is not None and rsi1h > 72):
+                    continue
+                item["rsi_1h"], item["atr1h"], item["adx_1h"] = rsi1h, atr1h, adx1h
+                clean_movers.append(item)
+                if len(clean_movers) >= 4:
+                    break
+
+            if clean_movers:
+                st.markdown("**🚀 Top Movers (Watchlist Gainers)**")
+                for item in clean_movers:
+                    tsig = _build_top_trade_sig(item, exchange_name, fee_pct, t1_net, t2_net, (not btc_safe))
+                    _compact_row(
+                        f"top_{item['symbol']}",
+                        f"🚀 **{item['symbol']}** `{item['chg24']:+.1f}%` · RSI(1h) `{item.get('rsi_1h', '—')}`",
+                        tsig["entry"], tsig["sl"], tsig["t1"], tsig["t2"],
+                        tsig, "TOP", capital, fee_pct, (not btc_safe), exchange_name,
+                        locked=False
+                    )
