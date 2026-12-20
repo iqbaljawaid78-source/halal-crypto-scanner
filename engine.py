@@ -2,6 +2,7 @@ import requests
 import pandas as pd
 import numpy as np
 import time
+import streamlit as st
 from helpers import safe_sl, rr_ok
 from market_health import dead_reason, normalize_1h
 
@@ -9,81 +10,179 @@ session = requests.Session()
 session.headers.update({"User-Agent": "Mozilla/5.0"})
 MODEL_VERSION = "v3-20261219"
 
+CACHE_TTL_MAP = {
+    "15m": 300,     # 5 min
+    "30m": 300,     # 5 min
+    "1h": 600,      # 10 min
+    "4h": 1800,     # 30 min
+    "1d": 21600,    # 6 h
+}
+
+def _get_with_retry(url, params=None, timeout=5, retries=2):
+    last_err = "api error"
+    for attempt in range(retries + 1):
+        try:
+            r = session.get(url, params=params, timeout=timeout)
+            if r.status_code == 200:
+                return r, None
+            if r.status_code == 429:
+                last_err = "rate limited"
+                if attempt < retries:
+                    time.sleep(0.8 * (2 ** attempt))
+                    continue
+                return None, "rate limited"
+            last_err = "api error"
+        except requests.Timeout:
+            last_err = "api error"
+        except requests.RequestException:
+            last_err = "api error"
+        if attempt < retries:
+            time.sleep(0.4 * (2 ** attempt))
+    return None, last_err
+
+@st.cache_data(ttl=120)
 def get_active_symbols(exch):
-    try:
-        if exch == "Binance":
-            u = "https://data-api." + "binance.vision" + "/api/v3/ticker/24hr"
-            r = session.get(u, timeout=6)
-            if r.status_code == 200:
+    if exch == "Binance":
+        u = "https://data-api." + "binance.vision" + "/api/v3/ticker/24hr"
+        r, err = _get_with_retry(u, timeout=6, retries=2)
+        if r is not None:
+            try:
                 return {item['symbol'][:-4]: float(item['quoteVolume']) for item in r.json() if item['symbol'].endswith('USDT') and float(item['quoteVolume']) > 0}
-        elif exch == "KuCoin":
-            u = "https://api." + "kucoin" + ".com/api/v1/market/allTickers"
-            r = session.get(u, timeout=6)
-            if r.status_code == 200:
+            except (ValueError, TypeError, KeyError):
+                return {}
+    elif exch == "KuCoin":
+        u = "https://api." + "kucoin" + ".com/api/v1/market/allTickers"
+        r, err = _get_with_retry(u, timeout=6, retries=2)
+        if r is not None:
+            try:
                 tickers = r.json().get('data', {}).get('ticker', [])
                 return {t['symbol'][:-5]: float(t.get('volValue', 0)) for t in tickers if t['symbol'].endswith('-USDT') and float(t.get('volValue', 0)) > 0}
-        elif exch == "MEXC":
-            u = "https://api." + "mexc" + ".com/api/v3/ticker/24hr"
-            r = session.get(u, timeout=6)
-            if r.status_code == 200:
+            except (ValueError, TypeError, KeyError):
+                return {}
+    elif exch == "MEXC":
+        u = "https://api." + "mexc" + ".com/api/v3/ticker/24hr"
+        r, err = _get_with_retry(u, timeout=6, retries=2)
+        if r is not None:
+            try:
                 return {item['symbol'][:-4]: float(item['quoteVolume']) for item in r.json() if item['symbol'].endswith('USDT') and float(item['quoteVolume']) > 0}
-    except:
-        pass
+            except (ValueError, TypeError, KeyError):
+                return {}
     return {}
 
-def get_klines(symbol, interval, exch="Binance", limit=75):
-    s = symbol.strip().upper()
+@st.cache_data(ttl=300)
+def _fetch_klines_5m_cache(s, interval, exch, limit):
+    return _fetch_klines_raw(s, interval, exch, limit)
+
+@st.cache_data(ttl=600)
+def _fetch_klines_1h_cache(s, interval, exch, limit):
+    return _fetch_klines_raw(s, interval, exch, limit)
+
+@st.cache_data(ttl=1800)
+def _fetch_klines_4h_cache(s, interval, exch, limit):
+    return _fetch_klines_raw(s, interval, exch, limit)
+
+@st.cache_data(ttl=21600)
+def _fetch_klines_1d_cache(s, interval, exch, limit):
+    return _fetch_klines_raw(s, interval, exch, limit)
+
+def _fetch_klines_raw(s, interval, exch, limit):
     if exch == "Binance":
         u = "https://data-api." + "binance.vision" + "/api/v3/klines"
+        r, err = _get_with_retry(u, params={"symbol": f"{s}USDT", "interval": interval, "limit": limit}, timeout=5, retries=2)
+        if err:
+            return None, err
         try:
-            r = session.get(u, params={"symbol": f"{s}USDT", "interval": interval, "limit": limit}, timeout=4)
-            if r.status_code == 200 and isinstance(r.json(), list) and len(r.json()) > 10:
-                df = pd.DataFrame(r.json(), columns=['time','open','high','low','close','vol','ct','qv','tr','tb','tq','ig'])
-                for c in ['time', 'open', 'high', 'low', 'close', 'vol', 'qv']:
-                    df[c] = df[c].astype(float)
-                df.index = pd.to_datetime(df['time'], unit='ms', utc=True)
-                return df
-        except:
-            pass
+            data = r.json()
+            if not isinstance(data, list) or len(data) == 0:
+                return None, "no feed"
+            if len(data) <= 10:
+                return None, "new listing"
+            df = pd.DataFrame(data, columns=['time','open','high','low','close','vol','ct','qv','tr','tb','tq','ig'])
+            for c in ['time', 'open', 'high', 'low', 'close', 'vol', 'qv']:
+                df[c] = df[c].astype(float)
+            df.index = pd.to_datetime(df['time'], unit='ms', utc=True)
+            return df, None
+        except (ValueError, TypeError, KeyError):
+            return None, "api error"
+
     elif exch == "KuCoin":
         m = {"15m": "15min", "30m": "30min", "1h": "1hour", "4h": "4hour", "1d": "1day"}
         u = "https://api." + "kucoin" + ".com/api/v1/market/candles"
+        r, err = _get_with_retry(u, params={"type": m.get(interval, "15min"), "symbol": f"{s}-USDT"}, timeout=5, retries=2)
+        if err:
+            return None, err
         try:
-            r = session.get(u, params={"type": m.get(interval, "15min"), "symbol": f"{s}-USDT"}, timeout=4)
-            d = r.json().get("data", []) if r.status_code == 200 else []
-            if isinstance(d, list) and len(d) > 10:
-                df = pd.DataFrame(d[:limit][::-1], columns=['time','open','close','high','low','vol','qv'])
-                for c in ['time', 'open', 'high', 'low', 'close', 'vol', 'qv']:
-                    df[c] = df[c].astype(float)
-                df['time'] = df['time'] * 1000
-                df.index = pd.to_datetime(df['time'], unit='ms', utc=True)
-                return df
-        except:
-            pass
+            d = r.json().get("data", [])
+            if not isinstance(d, list) or len(d) == 0:
+                return None, "no feed"
+            if len(d) <= 10:
+                return None, "new listing"
+            df = pd.DataFrame(d[:limit][::-1], columns=['time','open','close','high','low','vol','qv'])
+            for c in ['time', 'open', 'high', 'low', 'close', 'vol', 'qv']:
+                df[c] = df[c].astype(float)
+            df['time'] = df['time'] * 1000
+            df.index = pd.to_datetime(df['time'], unit='ms', utc=True)
+            return df, None
+        except (ValueError, TypeError, KeyError):
+            return None, "api error"
+
     elif exch == "MEXC":
         m = {"15m": "15m", "30m": "30m", "1h": "60m", "4h": "4h", "1d": "1d"}
         u = "https://api." + "mexc" + ".com/api/v3/klines"
+        r, err = _get_with_retry(u, params={"symbol": f"{s}USDT", "interval": m.get(interval, "15m"), "limit": limit}, timeout=5, retries=2)
+        if err:
+            return None, err
         try:
-            r = session.get(u, params={"symbol": f"{s}USDT", "interval": m.get(interval, "15m"), "limit": limit}, timeout=4)
-            if r.status_code == 200 and isinstance(r.json(), list) and len(r.json()) > 10:
-                df = pd.DataFrame(r.json(), columns=['time','open','high','low','close','vol','ct','qv'])
-                for c in ['time', 'open', 'high', 'low', 'close', 'vol', 'qv']:
-                    df[c] = df[c].astype(float)
-                df.index = pd.to_datetime(df['time'], unit='ms', utc=True)
-                return df
-        except:
-            pass
-    return None
+            data = r.json()
+            if not isinstance(data, list) or len(data) == 0:
+                return None, "no feed"
+            if len(data) <= 10:
+                return None, "new listing"
+            df = pd.DataFrame(data, columns=['time','open','high','low','close','vol','ct','qv'])
+            for c in ['time', 'open', 'high', 'low', 'close', 'vol', 'qv']:
+                df[c] = df[c].astype(float)
+            df.index = pd.to_datetime(df['time'], unit='ms', utc=True)
+            return df, None
+        except (ValueError, TypeError, KeyError):
+            return None, "api error"
+
+    return None, "no feed"
+
+def get_klines_with_reason(symbol, interval, exch="Binance", limit=75):
+    s = symbol.strip().upper()
+    if interval in ("15m", "30m"):
+        return _fetch_klines_5m_cache(s, interval, exch, limit)
+    elif interval == "1h":
+        return _fetch_klines_1h_cache(s, interval, exch, limit)
+    elif interval == "4h":
+        return _fetch_klines_4h_cache(s, interval, exch, limit)
+    elif interval == "1d":
+        return _fetch_klines_1d_cache(s, interval, exch, limit)
+    return _fetch_klines_raw(s, interval, exch, limit)
+
+def get_klines(symbol, interval, exch="Binance", limit=75):
+    df, _ = get_klines_with_reason(symbol, interval, exch, limit)
+    return df
+
+def calc_rsi_wilder(close, period=14):
+    delta = close.diff()
+    gain = (delta.where(delta > 0, 0.0)).ewm(alpha=1/period, adjust=False).mean()
+    loss = (-delta.where(delta < 0, 0.0)).ewm(alpha=1/period, adjust=False).mean()
+    g = float(gain.iloc[-1])
+    l = float(loss.iloc[-1])
+    if g == 0.0 and l == 0.0:
+        return 50.0
+    if l == 0.0:
+        return 100.0
+    rs_val = g / l
+    return 100.0 - (100.0 / (1.0 + rs_val))
 
 def calc_indicators_closed(df):
     dfc = df.iloc[:-1]
     close, high, low = dfc['close'], dfc['high'], dfc['low']
     ema20 = close.ewm(span=20, adjust=False).mean().iloc[-1]
     ema50 = close.ewm(span=50, adjust=False).mean().iloc[-1]
-    delta = close.diff()
-    gain = (delta.where(delta > 0, 0)).ewm(alpha=1/14, adjust=False).mean()
-    loss = (-delta.where(delta < 0, 0)).ewm(alpha=1/14, adjust=False).mean()
-    rsi = (100 - (100 / (1 + (gain / loss.replace(0, np.nan))))).fillna(50).iloc[-1]
+    rsi = calc_rsi_wilder(close, 14)
     tr = pd.concat([high - low, np.abs(high - close.shift()), np.abs(low - close.shift())], axis=1).max(axis=1)
     atr = tr.rolling(14).mean().iloc[-1]
     up, dn = high.diff(), -low.diff()
@@ -95,32 +194,45 @@ def calc_indicators_closed(df):
     adx = (((np.abs(pdi - mdi) / (pdi + mdi).replace(0, np.nan)) * 100).ewm(alpha=1/14, adjust=False).mean()).fillna(15).iloc[-1]
     return close.iloc[-1], ema20, ema50, rsi, atr, adx
 
-def check_btc_guard(exch, btc_1h_df=None):
-    df1 = btc_1h_df if btc_1h_df is not None else get_klines("BTC", "1h", exch, 75)
-    df4 = get_klines("BTC", "4h", exch, 60)
+@st.cache_data(ttl=60)
+def check_btc_guard(exch):
+    df1, err1 = get_klines_with_reason("BTC", "1h", exch, 75)
+    df4, err4 = get_klines_with_reason("BTC", "4h", exch, 60)
     if df1 is None or df4 is None or len(df1) < 35 or len(df4) < 35:
-        return True, "Feed Unavailable", df1
+        reason = err1 or err4 or "insufficient candles"
+        return False, f"🔴 FEED UNAVAILABLE ({reason}) — Entries Locked", df1
     c1, e1, _, _, _, adx1 = calc_indicators_closed(df1)
     c4, e4, _, _, _, _ = calc_indicators_closed(df4)
     if c1 >= e1 and c4 >= e4:
         return True, f"🟢 BULLISH | ADX {adx1:.1f}", df1
     return False, f"🔴 BEARISH | ADX {adx1:.1f}", df1
 def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol=0):
-    df_1h = get_klines(coin, "1h", exch, 75)
-    if df_1h is None or len(df_1h) < 15:
-        return {"coin": coin, "symbol": coin, "dead": True, "dead_reason": "inactive (no 1h feed)"}
+    sym = coin.strip().upper()
+    df_1h, err_1h = get_klines_with_reason(sym, "1h", exch, 75)
+    if df_1h is None:
+        return {"coin": sym, "symbol": sym, "dead": True, "status_type": "failed", "dead_reason": err_1h or "no feed"}
+    if len(df_1h) < 15:
+        return {"coin": sym, "symbol": sym, "dead": True, "status_type": "new listing", "dead_reason": "new listing"}
 
     h1_closed = normalize_1h(df_1h.iloc[:-1])
     d_reason = dead_reason(h1_closed)
-    if d_reason and d_reason != "new listing":
-        return {"coin": coin, "symbol": coin, "dead": True, "dead_reason": d_reason}
+    if d_reason == "new listing":
+        return {"coin": sym, "symbol": sym, "dead": True, "status_type": "new listing", "dead_reason": "new listing"}
+    if d_reason:
+        return {"coin": sym, "symbol": sym, "dead": True, "status_type": "dead", "dead_reason": d_reason}
 
     ranges = {"15m": (55, 65), "30m": (53, 63), "1h": (50, 62), "4h": (48, 60), "1d": (45, 58)}
     score, tf_details, tf_ok, tf_data = 0, [], [], {}
     for tf, (low_r, high_r) in ranges.items():
-        df = df_1h if tf == "1h" else get_klines(coin, tf, exch, 55)
-        if df is None or len(df) < 35:
-            return None
+        if tf == "1h":
+            df, err_tf = df_1h, None
+        else:
+            df, err_tf = get_klines_with_reason(sym, tf, exch, 55)
+        if df is None:
+            return {"coin": sym, "symbol": sym, "dead": True, "status_type": "failed", "dead_reason": f"{tf}: {err_tf or 'no feed'}"}
+        if len(df) < 35:
+            return {"coin": sym, "symbol": sym, "dead": True, "status_type": "new listing", "dead_reason": f"{tf}: new listing"}
+
         c_closed, ema20, ema50, rsi, atr, adx = calc_indicators_closed(df)
         tf_data[tf] = (df, c_closed, ema20, ema50, rsi, atr, adx)
         ok = bool((low_r <= rsi <= high_r) and (c_closed > ema20))
@@ -202,12 +314,9 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         (c1h > e20_1h) and
         wick_ok
     )
-    # MOM (سابقہ اصول: SL زیادہ سے زیادہ 1.5%, ٹارگٹ 1.0% خالص)
     mom_t1 = live_entry * (1 + 0.01 + total_fee)
-    # MOM2 (نیا اصول: SL زیادہ سے زیادہ 1.0%, ٹارگٹ 1.2% خالص)
     mom2_sl = live_entry * (1 - min(sl_pct, 1.0) / 100.0)
     mom2_t1 = live_entry * (1 + 0.012 + total_fee)
-
     mom_fresh_dist = round(abs(float(rsi15) - 65.0), 2) if is_momentum else 999.0
 
     flag_list = []
@@ -222,6 +331,22 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     if low_vol:
         flag_list.append("low_vol")
     flags_str = ";".join(flag_list)
+
+    # Shadow لاگنگ کے لیے فلٹر کی وجہ
+    block_reasons = []
+    if not btc_safe and not bearish_smart_ok:
+        block_reasons.append("smart_bearish_filter")
+    if score < 4:
+        block_reasons.append(f"score_{score}/5")
+    if low_vol:
+        block_reasons.append(f"low_vol_{vol_ratio:.2f}x")
+    if not good_rr:
+        block_reasons.append("weak_rr")
+    if not wick_ok:
+        block_reasons.append("upper_wick")
+
+    passed_filters = "yes" if actionable else "no"
+    filter_reason = "passed" if actionable else (";".join(block_reasons) if block_reasons else "not_actionable")
 
     if is_momentum:
         fresh_tag = "Fresh <70" if rsi15 <= 70.0 else "Late >70"
@@ -247,11 +372,13 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
 
     now_sec = time.time()
     return {
-        "coin": coin, "symbol": coin, "exchange": exch, "exch": exch, "dead": False,
+        "coin": sym, "symbol": sym, "exchange": exch, "exch": exch, "dead": False,
+        "status_type": "live",
         "source": "MOM" if is_momentum else "auto",
         "tier": f"{score}/5", "score": score, "score_n": score, "score_pts": f"{pts:.1f} pts", "pct": pts,
-        "q_vol": q_vol, "display": f"{coin} {score}/5 ({pts:.1f} pts)", "cap": combined_status,
+        "q_vol": q_vol, "display": f"{sym} {score}/5 ({pts:.1f} pts)", "cap": combined_status,
         "btc_state": "BULLISH" if btc_safe else "BEARISH", "actionable": actionable, "good_rr": good_rr,
+        "passed_filters": passed_filters, "filter_reason": filter_reason,
         "is_momentum": is_momentum, "mom_t1": mom_t1, "mom2_sl": mom2_sl, "mom2_t1": mom2_t1,
         "mom_fresh_dist": mom_fresh_dist,
         "is_bull_runner": is_bull_runner, "bearish_smart_ok": bearish_smart_ok,
