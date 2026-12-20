@@ -14,9 +14,12 @@ def _ema(s, n):
 
 def _rsi(s, n=14):
     d = s.diff()
-    up = d.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean()
-    dn = (-d.clip(upper=0)).ewm(alpha=1 / n, adjust=False).mean()
-    return (100 - 100 / (1 + up / dn.replace(0, np.nan))).fillna(100)
+    up = d.clip(lower=0.0).ewm(alpha=1 / n, adjust=False).mean()
+    dn = (-d.clip(upper=0.0)).ewm(alpha=1 / n, adjust=False).mean()
+    rsi = 100.0 - 100.0 / (1.0 + up / dn.replace(0.0, np.nan))
+    rsi = rsi.fillna(100.0)
+    both_zero = (up == 0.0) & (dn == 0.0)
+    return rsi.where(~both_zero, 50.0)
 
 def _ret(s, h):
     return (s.iloc[-1] / s.iloc[-1 - h] - 1) * 100
