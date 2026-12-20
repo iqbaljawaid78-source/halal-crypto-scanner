@@ -25,6 +25,13 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
             ok, msg = ps.add_trade(labels[pick], capital, fee_pct, override_used, source="main")
             (st.success if ok else st.warning)(msg)
 
+        sel_main = labels[pick]
+        st.caption(
+            f"📌 **{sel_main['symbol']} Signal:** Buy `{fmt_price(sel_main['entry'])}` | "
+            f"SL `{fmt_price(sel_main['sl'])}` (-{sel_main['sl_pct']:.2f}%) | "
+            f"T1 `{fmt_price(sel_main['t1'])}` | T2 `{fmt_price(sel_main['t2'])}`"
+        )
+
         confirmed_mom = [s for s in signals if s.get("is_momentum")]
         if confirmed_mom:
             confirmed_mom.sort(key=lambda x: (
@@ -41,17 +48,27 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
             mpick = mc1.selectbox("Select Momentum Coin", list(m_labels), key="pt_mom_pick")
             mc2.write("")
             mc3.write("")
+
+            sel_m = m_labels[mpick]
+            m2_sl = sel_m.get("mom2_sl", sel_m["sl"])
+            m2_t1 = sel_m.get("mom2_t1", sel_m["mom_t1"])
+            st.caption(
+                f"⚡ **{sel_m['symbol']} Levels:** Buy `{fmt_price(sel_m['entry'])}` || "
+                f"**MOM:** SL `{fmt_price(sel_m['sl'])}` / Target `{fmt_price(sel_m['mom_t1'])}` (+1.0% net) || "
+                f"**MOM2:** SL `{fmt_price(m2_sl)}` / Target `{fmt_price(m2_t1)}` (+1.2% net)"
+            )
+
             if mc2.button("⚡ Start MOM (1.0%)", key="pt_mom_start", use_container_width=True):
-                msig = dict(m_labels[mpick])
+                msig = dict(sel_m)
                 msig["t1"] = msig["mom_t1"]
                 msig["t2"] = msig["mom_t1"]
                 ok, msg = ps.add_trade(msig, capital, fee_pct, override_used, source="MOM")
                 (st.success if ok else st.warning)(msg)
             if mc3.button("⚡ Start MOM2 (1.2%)", key="pt_mom2_start", use_container_width=True):
-                msig2 = dict(m_labels[mpick])
-                msig2["sl"] = msig2.get("mom2_sl", msig2["sl"])
-                msig2["t1"] = msig2.get("mom2_t1", msig2["mom_t1"])
-                msig2["t2"] = msig2.get("mom2_t1", msig2["mom_t1"])
+                msig2 = dict(sel_m)
+                msig2["sl"] = m2_sl
+                msig2["t1"] = m2_t1
+                msig2["t2"] = m2_t1
                 ok, msg = ps.add_trade(msig2, capital, fee_pct, override_used, source="MOM2")
                 (st.success if ok else st.warning)(msg)
         else:
@@ -65,7 +82,6 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
             ))
             if building_mom:
                 st.markdown("#### ⚡ Building Momentum (RSI >= 58) — `not a confirmed signal`")
-                st.caption("⚠️ not a confirmed signal")
                 f_labels = {
                     f"⚡ {s['symbol']} · RSI {s.get('rsi_15m', '—')} · Vol {s['vol_ratio']}x (not a confirmed signal)": s
                     for s in building_mom[:15]
@@ -73,8 +89,15 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
                 fc1, fc2 = st.columns([3.5, 1.5])
                 fpick = fc1.selectbox("Select Candidate", list(f_labels), key="pt_momf_pick")
                 fc2.write("")
+
+                sel_f = f_labels[fpick]
+                st.caption(
+                    f"⚠️ **not a confirmed signal — {sel_f['symbol']} Levels:** Buy `{fmt_price(sel_f['entry'])}` | "
+                    f"SL `{fmt_price(sel_f['sl'])}` | Target `{fmt_price(sel_f['mom_t1'])}` (+1.0% net)"
+                )
+
                 if fc2.button("⚡ Start MOM-F Trade", key="pt_momf_start", use_container_width=True):
-                    fsig = dict(f_labels[fpick])
+                    fsig = dict(sel_f)
                     fsig["t1"] = fsig["mom_t1"]
                     fsig["t2"] = fsig["mom_t1"]
                     ok, msg = ps.add_trade(fsig, capital, fee_pct, override_used, source="MOM-F")
@@ -166,5 +189,3 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
     if up is not None and st.button("Restore now", key="pt_restore"):
         ps.save(pd.read_csv(up, dtype=str, keep_default_na=False))
         st.success("فائل کامیابی سے بحال ہو گئی ہے، اب صفحہ ریفریش کریں۔")
-
-
