@@ -179,11 +179,18 @@ def _render_mover_table_and_actions(df_sub, tab_key, exchange_name, capital, fee
         is_risky = any(f in raw_flags for f in ("thin", "spike-fade", "extended"))
         blocked = is_risky and (not allow_risky)
 
-        c1, c2, c3 = st.columns([3.2, 2.3, 1.5])
-        c1.write(f"**{r['symbol']}** · {format_mover_price(r['price'])} · `{r['chg24']:+.2f}%` · اسکور: {r['main_score']}")
+        sig = _build_top_trade_sig(r, exchange_name, fee_pct, t1_net, t2_net, btc_bearish)
+        levels_txt = (
+            f"Buy `{format_mover_price(sig['entry'])}` | "
+            f"SL `{format_mover_price(sig['sl'])}` | "
+            f"T1 `{format_mover_price(sig['t1'])}` | "
+            f"T2 `{format_mover_price(sig['t2'])}`"
+        )
+
+        c1, c2, c3 = st.columns([3.0, 2.5, 1.5])
+        c1.markdown(f"**{r['symbol']}** · `{r['chg24']:+.2f}%` · اسکور: {r['main_score']}  \n{levels_txt}")
         c2.caption(f"نشان: `{raw_flags if raw_flags else 'کوئی نہیں'}` | RSI(1h): `{r['rsi_1h'] if pd.notnull(r['rsi_1h']) else '—'}`")
         if c3.button("▶ Start practice trade", key=f"top_pt_{tab_key}_{r['symbol']}", disabled=blocked, use_container_width=True):
-            sig = _build_top_trade_sig(r, exchange_name, fee_pct, t1_net, t2_net, btc_bearish)
             ok, msg = ps.add_trade(sig, capital, fee_pct, override_used=btc_bearish, source="TOP")
             (st.success if ok else st.warning)(msg)
 
