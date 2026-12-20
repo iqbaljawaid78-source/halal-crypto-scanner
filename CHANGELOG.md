@@ -39,3 +39,10 @@
 * **Momentum Split:** Preserved `MOM` (`1.5%` max SL, `1.0%` net target), added `MOM2` (`1.0%` max SL, `1.2%` net target), and labelled `RSI >= 58` candidates `MOM-F` (`not a confirmed signal`).
 * **Halal List & Copy:** Restored original 218-ticker `HALAL_COINS_LIST` verbatim; updated `simple_view.py` disclaimers and `top_movers.py` Urdu labels.
 * **Break-Even & Charts:** Implemented `BE` status with `0.05%` slippage and same-candle check on `T1` touch; added `#2e7d32`/`#c62828`/`#9e9e9e` chart colours and dual win rates (`TP vs SL` and `Incl. Exp/BE`).
+### 6. Pinned Dependencies (`requirements.txt`)
+* **Files Changed:** `requirements.txt`
+* **Exact Versions Pinned from Streamlit Cloud Install Log (`Python 3.14.11`):**
+  * `streamlit==1.68.0`
+  * `pandas==3.1.2`
+  * `numpy==2.5.5`
+  * `requests==2.34.2`
