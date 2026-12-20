@@ -107,9 +107,12 @@ def render_audit(closed_df):
         st.warning(f"منتخب کردہ ورژن (`{ver_choice}`) اور دورانیے ({tf_choice}) میں کوئی بند ٹریڈ نہیں ملی۔")
         return
 
-    # 2. مجموعی خلاصہ (Overall Summary — دوہرا ون ریٹ)
-    st.markdown(f"##### 🏆 مجموعی خلاصہ — `{ver_choice}`")
-    overall = _calc_group_stats(df)
+    # Overall Summary اور چارٹس سے shadow اور CTRL کو خارج کریں
+    strategy_df = df[~df["source"].astype(str).isin(["shadow", "CTRL"])].copy()
+
+    # 2. مجموعی خلاصہ (Overall Summary — shadow اور CTRL کے بغیر)
+    st.markdown(f"##### 🏆 مجموعی خلاصہ — `{ver_choice}` (Excluding Shadow & CTRL)")
+    overall = _calc_group_stats(strategy_df)
     if overall:
         c1, c2, c3, c4, c5, c6 = st.columns(6)
         c1.metric("Total Closed", overall["Trades"], f"BE: {overall['BE']} | Exp: {overall['Expired']}")
@@ -118,53 +121,56 @@ def render_audit(closed_df):
         c4.metric("T1 Hit Rate", overall["T1 Hit %"])
         c5.metric("Net Profit / Loss", overall["Net PnL ($)"], f"Avg {overall['Avg PnL %']}")
         c6.metric("Avg Duration", overall["Avg Hours"])
+    else:
+        st.info("اس دورانیے میں ابھی صرف Shadow / CTRL ٹریڈز بند ہوئی ہیں۔")
 
     # 3. مجموعی چارٹ اور کوائن وار چارٹ (سبز = TP, لال = SL, سرمئی = EXPIRED)
-    st.markdown("##### 📊 مجموعی نتائج اور کوائنز کا چارٹ (TP / SL / EXPIRED)")
-    ch_col1, ch_col2 = st.columns([1.2, 2.3])
+    if not strategy_df.empty:
+        st.markdown("##### 📊 مجموعی نتائج اور کوائنز کا چارٹ (TP / SL / EXPIRED)")
+        ch_col1, ch_col2 = st.columns([1.2, 2.3])
 
-    with ch_col1:
-        st.caption("مجموعی TP / SL / EXPIRED")
-        overall_counts = pd.DataFrame({
-            "TP": [int((df["status"] == "TP").sum())],
-            "SL": [int((df["status"] == "SL").sum())],
-            "EXPIRED": [int((df["status"] == "EXPIRED").sum())]
-        }, index=["Total"])
-        st.bar_chart(overall_counts[["TP", "SL", "EXPIRED"]], color=["#2e7d32", "#c62828", "#9e9e9e"], height=260)
+        with ch_col1:
+            st.caption("مجموعی TP / SL / EXPIRED")
+            overall_counts = pd.DataFrame({
+                "TP": [int((strategy_df["status"] == "TP").sum())],
+                "SL": [int((strategy_df["status"] == "SL").sum())],
+                "EXPIRED": [int((strategy_df["status"] == "EXPIRED").sum())]
+            }, index=["Total"])
+            st.bar_chart(overall_counts[["TP", "SL", "EXPIRED"]], color=["#2e7d32", "#c62828", "#9e9e9e"], height=260)
 
-    with ch_col2:
-        st.caption("کوائنز کے لحاظ سے TP / SL / EXPIRED")
-        coin_groups = []
-        for sym, grp in df.groupby("symbol"):
-            tp_c = int((grp["status"] == "TP").sum())
-            be_c = int((grp["status"] == "BE").sum())
-            sl_c = int((grp["status"] == "SL").sum())
-            ex_c = int((grp["status"] == "EXPIRED").sum())
-            pnl_s = pd.to_numeric(grp["pnl_usdt"], errors="coerce").fillna(0.0).sum()
-            coin_groups.append({
-                "Coin": sym,
-                "Total": len(grp),
-                "TP": tp_c,
-                "BE": be_c,
-                "SL": sl_c,
-                "EXPIRED": ex_c,
-                "Net PnL ($)": round(pnl_s, 2)
-            })
-        coin_df = pd.DataFrame(coin_groups).sort_values(by=["Total", "TP"], ascending=False)
-        st.bar_chart(coin_df.set_index("Coin")[["TP", "SL", "EXPIRED"]], color=["#2e7d32", "#c62828", "#9e9e9e"], height=260)
+        with ch_col2:
+            st.caption("کوائنز کے لحاظ سے TP / SL / EXPIRED")
+            coin_groups = []
+            for sym, grp in strategy_df.groupby("symbol"):
+                tp_c = int((grp["status"] == "TP").sum())
+                be_c = int((grp["status"] == "BE").sum())
+                sl_c = int((grp["status"] == "SL").sum())
+                ex_c = int((grp["status"] == "EXPIRED").sum())
+                pnl_s = pd.to_numeric(grp["pnl_usdt"], errors="coerce").fillna(0.0).sum()
+                coin_groups.append({
+                    "Coin": sym,
+                    "Total": len(grp),
+                    "TP": tp_c,
+                    "BE": be_c,
+                    "SL": sl_c,
+                    "EXPIRED": ex_c,
+                    "Net PnL ($)": round(pnl_s, 2)
+                })
+            coin_df = pd.DataFrame(coin_groups).sort_values(by=["Total", "TP"], ascending=False)
+            st.bar_chart(coin_df.set_index("Coin")[["TP", "SL", "EXPIRED"]], color=["#2e7d32", "#c62828", "#9e9e9e"], height=260)
 
-    with st.expander(f"🪙 کوائنز کے لحاظ سے مکمل جدول ({len(coin_df)} Coins)"):
-        st.dataframe(coin_df, use_container_width=True, hide_index=True)
+        with st.expander(f"🪙 کوائنز کے لحاظ سے مکمل جدول ({len(coin_df)} Coins)"):
+            st.dataframe(coin_df, use_container_width=True, hide_index=True)
 
-    # 4. کیٹیگری کے لحاظ سے الگ الگ آڈٹ (بشمول Shadow اور CTRL گروپس)
+    # 4. کیٹیگری کے لحاظ سے الگ الگ آڈٹ (بشمول Shadow اور CTRL اپنی الگ قطاروں میں)
     st.markdown("##### 📂 کیٹیگری اور کنٹرول موازنہ (Category & Control Audit)")
 
     src_col = df["source"].astype(str)
     btc_col = df["btc_state"].astype(str).str.upper()
 
     categories = [
-        ("🟢 Bullish Market Setups", df[btc_col == "BULLISH"]),
-        ("🔴 Bearish Market Setups", df[btc_col == "BEARISH"]),
+        ("🟢 Bullish Market Setups (Excl. Shadow/CTRL)", strategy_df[strategy_df["btc_state"].astype(str).str.upper() == "BULLISH"]),
+        ("🔴 Bearish Market Setups (Excl. Shadow/CTRL)", strategy_df[strategy_df["btc_state"].astype(str).str.upper() == "BEARISH"]),
         ("📌 Actionable Scanner (Auto/Main)", df[src_col.isin(["auto", "main", "legacy"])]),
         ("👥 Shadow (Score >= 2, Rejected)", df[src_col == "shadow"]),
         ("🎲 CTRL (10 Random Baseline)", df[src_col == "CTRL"]),
