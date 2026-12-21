@@ -1,3 +1,26 @@
+## Round 5 — Step A: 3-Tier BTC Bearish Protection, Hysteresis & Scans Tab
+
+### 1. Centralized BTC Tier Configuration & Hysteresis (`engine.py`, `test_btc_tiers.py`)
+* **Files Changed:** `engine.py`, `test_btc_tiers.py` (new offline unit tests)
+* **Exact Rules & Thresholds:**
+  * Added single configuration block `BTC_TIER_CONFIG` (`TIER2_DROP_24H = -2.5`, `TIER2_EXIT_DROP_24H = -2.0`, `TIER2_ADX_4H = 25.0`, `TIER2_EXIT_ADX_4H = 22.0`, `TIER3_DROP_24H = -4.5`, `TIER3_EXIT_DROP_24H = -3.8`, `TIER3_RSI_4H = 30.0`, `TIER3_EXIT_RSI_4H = 34.0`).
+  * Implemented pure non-cached `compute_btc_tier(metrics, previous_tier)` evaluating Tier 3 first (`24h` drop from closed `1h` candles, `4h` RSI, or unavailable feed), then Tier 2, then explicit `BULLISH` (both `1h` and `4h` closed prices `>= EMA20`) vs `TIER1_MILD`.
+  * Enforced 2-consecutive-closed-1h-bar exit requirement for `TIER3_CRASH` stepping down exclusively to `TIER2_SEVERE` first; added offline unit tests in `test_btc_tiers.py` covering `-2.5%` flicker hysteresis and Tier 3 recovery.
+  * Labelled `ADX(1h)` and `ADX(4h)` timeframes explicitly in BTC status display; kept SL/targets unchanged across all tiers.
+
+### 2. Tier-Gated UI Controls (`app.py`)
+* **Files Changed:** `app.py`
+* **Exact Behavior:**
+  * `TIER1_MILD`: yellow warning with single override checkbox.
+  * `TIER2_SEVERE`: red warning, dual confirmation checkboxes, text-only `"Suggested capital: 50% in Tier 2 Bearish"` notice (logged practice capital remains unchanged for comparability), and strict `bearish_smart_ok` filtering when overridden.
+  * `TIER3_CRASH`: red lock banner with zero override controls.
+
+### 3. `btc_tier` Trade Column, `scans` Sheet Tab & Audit Split (`paper_store.py`, `audit_view.py`, `app.py`)
+* **Files Changed:** `paper_store.py`, `audit_view.py`, `app.py`
+* **Exact Implementation:**
+  * Added `btc_tier` to all trade rows across all sources (`auto`, `MOM`, `MOM2`, `shadow`, `CTRL`, `main`, `RS`, `TOP`).
+  * Added Google Sheet tab `scans` (`scan_id`, `time`, `exchange`, `model_version`, `scan_source`, `btc_tier`, `btc_24h_change`, `btc_rsi_4h`, `btc_adx_4h`, `btc_ema_state_1h`, `btc_ema_state_4h`, `scanned_count`, `dead_count`, `new_listing_count`, `failed_count`, `actionable_count`) with cached `get_last_btc_tier()` for hysteresis state.
+  * Added `BTC Tier` breakdown table in `audit_view.py` splitting `Actionable`, `Shadow`, and `CTRL` separately per tier.
 ## Round 4 — Google Sheets Persistent Storage & Scheduled Background Refresh
 
 ### 1. Google Sheets Backend (`paper_store.py`, `app.py`)
