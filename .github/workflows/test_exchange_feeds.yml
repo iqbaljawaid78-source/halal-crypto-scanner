@@ -1,0 +1,78 @@
+name: Test Exchange Feeds From GitHub
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check-feeds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install requests
+        run: pip install requests
+
+      - name: Check Binance, KuCoin, and MEXC 1h candles
+        run: |
+          python - << 'EOF'
+          import sys
+          import requests
+
+          headers = {"User-Agent": "Mozilla/5.0"}
+          results = {}
+
+          # 1. Binance (data-api.binance.vision)
+          try:
+              r = requests.get(
+                  "https://data-api." + "binance.vision" + "/api/v3/klines",
+                  params={"symbol": "BTCUSDT", "interval": "1h", "limit": 50},
+                  headers=headers,
+                  timeout=10,
+              )
+              cnt = len(r.json()) if r.status_code == 200 and isinstance(r.json(), list) else 0
+              results["Binance"] = (r.status_code, cnt)
+          except Exception as e:
+              results["Binance"] = (f"ERR:{e}", 0)
+
+          # 2. KuCoin
+          try:
+              r = requests.get(
+                  "https://api." + "kucoin" + ".com/api/v1/market/candles",
+                  params={"type": "1hour", "symbol": "BTC-USDT"},
+                  headers=headers,
+                  timeout=10,
+              )
+              data = r.json().get("data", []) if r.status_code == 200 else []
+              cnt = len(data) if isinstance(data, list) else 0
+              results["KuCoin"] = (r.status_code, cnt)
+          except Exception as e:
+              results["KuCoin"] = (f"ERR:{e}", 0)
+
+          # 3. MEXC
+          try:
+              r = requests.get(
+                  "https://api." + "mexc" + ".com/api/v3/klines",
+                  params={"symbol": "BTCUSDT", "interval": "60m", "limit": 50},
+                  headers=headers,
+                  timeout=10,
+              )
+              cnt = len(r.json()) if r.status_code == 200 and isinstance(r.json(), list) else 0
+              results["MEXC"] = (r.status_code, cnt)
+          except Exception as e:
+              results["MEXC"] = (f"ERR:{e}", 0)
+
+          failed = False
+          for exch, (status, cnt) in results.items():
+              print(f"{exch}: HTTP={status} | Candles={cnt}")
+              if status != 200 or cnt < 35:
+                  failed = True
+
+          if failed:
+              print("ERROR: One or more exchanges failed or returned insufficient candles.")
+              sys.exit(1)
+          print("SUCCESS: All three exchanges returned valid 1h candles.")
+          EOF
