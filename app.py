@@ -4,8 +4,9 @@ import pandas as pd
 import time
 import hmac
 import random
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from engine import get_active_symbols, check_btc_guard, analyze_coin
+from engine import get_active_symbols, evaluate_btc_guard, analyze_coin, MODEL_VERSION
 from ui_layout import HALAL_COINS_LIST, apply_theme, render_ticker, render_kpis
 from helpers import fmt_price
 from signal_card import render_signal_view
@@ -120,7 +121,9 @@ with st.sidebar:
         st.success(f"🟢 {_storage_label}")
     else:
         st.warning(f"🟡 {_storage_label}")
-btc_safe, btc_status, btc_1h_df = check_btc_guard(exchange)
+
+prev_btc_tier = ps.get_last_btc_tier()
+btc_safe, btc_tier, btc_status, btc_metrics, btc_1h_df = evaluate_btc_guard(exchange, previous_tier=prev_btc_tier)
 render_ticker(exchange, btc_status, target_t1_net, target_t2_net)
 
 h_left, h_right = st.columns([2.5, 2.2])
@@ -143,9 +146,20 @@ if ui_mode != "📱 Mobile":
     render_kpis(btc_status, target_t1_net, target_t2_net, capital, losses_today)
     st.write("")
 
+def _can_show_entries(item_dict, override_active):
+    if btc_tier == "TIER3_CRASH":
+        return False
+    if btc_tier == "BULLISH" and btc_safe:
+        return True
+    if not override_active:
+        return False
+    if btc_tier == "TIER2_SEVERE":
+        return bool(item_dict.get("bearish_smart_ok"))
+    return True
+
 def _log_scan_batches(live_results, scan_id, override_used):
     batch_items = []
-    actionable_list = [r for r in live_results if r["actionable"] and (btc_safe or override_used)][:10]
+    actionable_list = [r for r in live_results if r["actionable"] and _can_show_entries(r, override_used)][:10]
     for tp in actionable_list:
         sig_source = "MOM" if tp.get("is_momentum") else "auto"
         batch_items.append((tp, sig_source))
@@ -173,11 +187,18 @@ def _execute_watchlist_scan(override_used=False):
     results = []
     with st.spinner(f"Scanning {len(scan_list)} liquid Shariah pairs on {exchange}..."):
         with ThreadPoolExecutor(max_workers=16) as ex:
-            futs = [ex.submit(analyze_coin, c, exchange, btc_safe, total_fee, target_t1_net, target_t2_net, capital, active_map.get(c, 0)) for c in scan_list]
+            futs = [
+                ex.submit(
+                    analyze_coin, c, exchange, btc_safe, total_fee,
+                    target_t1_net, target_t2_net, capital, active_map.get(c, 0), btc_tier
+                )
+                for c in scan_list
+            ]
             for f in as_completed(futs):
                 res_item = f.result()
                 if res_item:
                     res_item["scan_id"] = scan_id
+                    res_item["btc_tier"] = btc_tier
                     if res_item.get('is_momentum'):
                         res_item = apply_momentum_safeguards(res_item, total_fee * 100, df_15m=res_item.get('m15_df'), rsi_15m=res_item.get('rsi_15m'))
                     results.append(res_item)
@@ -201,17 +222,42 @@ def _execute_watchlist_scan(override_used=False):
         "failed": len(failed_list),
     }
 
-    if live_results:
-        _log_scan_batches(live_results, scan_id, override_used)
-        if btc_1h_df is not None and len(btc_1h_df) >= 61:
-            btc_closed = normalize_1h(btc_1h_df.iloc[:-1])
-            coin_frames = {r['symbol']: r['h1_closed'] for r in live_results if 'h1_closed' in r and len(r['h1_closed']) >= 60}
-            st.session_state.rs_results = rs.scan(coin_frames, btc_closed)
+    act_logged = _log_scan_batches(live_results, scan_id, override_used) if live_results else []
+    ps.log_scan_summary({
+        "scan_id": scan_id,
+        "time": datetime.now(timezone.utc).isoformat(),
+        "exchange": exchange,
+        "model_version": MODEL_VERSION,
+        "scan_source": "app",
+        "btc_tier": btc_tier,
+        "btc_24h_change": btc_metrics.get("btc_24h_change", ""),
+        "btc_rsi_4h": btc_metrics.get("btc_rsi_4h", ""),
+        "btc_adx_4h": btc_metrics.get("btc_adx_4h", ""),
+        "btc_ema_state_1h": btc_metrics.get("btc_ema_state_1h", ""),
+        "btc_ema_state_4h": btc_metrics.get("btc_ema_state_4h", ""),
+        "scanned_count": len(live_results),
+        "dead_count": len(dead_list),
+        "new_listing_count": len(new_list),
+        "failed_count": len(failed_list),
+        "actionable_count": len(act_logged),
+    })
+
+    if live_results and btc_1h_df is not None and len(btc_1h_df) >= 61:
+        btc_closed = normalize_1h(btc_1h_df.iloc[:-1])
+        coin_frames = {r['symbol']: r['h1_closed'] for r in live_results if 'h1_closed' in r and len(r['h1_closed']) >= 60}
+        st.session_state.rs_results = rs.scan(coin_frames, btc_closed)
 
 override_btc = False
-if not btc_safe:
-    st.warning("⚠️ BTC Guard is BEARISH or Feed Unavailable: Trade entries are locked.")
-    override_btc = st.checkbox("Override BTC Guard & show entry prices anyway (At your own risk)", key="global_override_btc")
+if btc_tier == "TIER3_CRASH":
+    st.error("🔴 TIER 3 CRASH / LOCKED: شدید گراوٹ یا فیڈ بند ہونے کی وجہ سے تمام انٹریز مکمل بند ہیں (Override دستیاب نہیں)۔")
+elif btc_tier == "TIER2_SEVERE":
+    st.error("🟠 TIER 2 SEVERE BEARISH: مارکیٹ میں شدید مندی جاری ہے۔ Suggested capital: 50% in Tier 2 Bearish.")
+    ov1 = st.checkbox("1) Override Tier 2 Bearish Guard (صرف مضبوط bearish_smart_ok کوائنز دکھائیں)", key="global_override_btc_t2_1")
+    ov2 = st.checkbox("2) Confirm severe bearish risk (میں شدید مندی کے خطرے کی تصدیق کرتا ہوں)", key="global_override_btc_t2_2")
+    override_btc = bool(ov1 and ov2)
+elif btc_tier == "TIER1_MILD":
+    st.warning("🟡 TIER 1 MILD BEARISH: بی ٹی سی ہلکا بیئرش ہے، انٹریز لاک ہیں۔")
+    override_btc = st.checkbox("Override Tier 1 Bearish Guard & show entry prices anyway", key="global_override_btc")
 
 if ui_mode == "📱 Mobile":
     if st.button(f"🔍 Scan ({exchange})", type="primary", use_container_width=True, key="mob_scan_btn") or auto_scan:
@@ -262,18 +308,21 @@ with tab_market:
     search_coin = sc1.text_input("Quick Symbol Lookup", placeholder="Instant single-coin analysis (e.g., ALGO, SUI, NEAR)...", label_visibility="collapsed")
     if sc2.button("Analyze Symbol", use_container_width=True) and search_coin.strip():
         with st.spinner(f"Analyzing {search_coin.upper()}..."):
-            s_res = analyze_coin(search_coin, exchange, btc_safe, total_fee, target_t1_net, target_t2_net, capital)
+            s_res = analyze_coin(search_coin, exchange, btc_safe, total_fee, target_t1_net, target_t2_net, capital, btc_tier=btc_tier)
             if s_res and not s_res.get('dead'):
                 if s_res.get('is_momentum'):
                     s_res = apply_momentum_safeguards(s_res, total_fee * 100, df_15m=s_res.get('m15_df'), rsi_15m=s_res.get('rsi_15m'))
                 with st.container(border=True):
                     st.markdown(f"#### {s_res['display']} — {s_res['cap']}")
                     st.caption(f"Timeframes [RSI(14)]: {clean_cell(s_res.get('tf'))}")
-                    m1, m2, m3, m4 = st.columns(4)
-                    m1.metric("Buy Entry", clean_cell(fmt_price(s_res['entry'])), f"{s_res['qty']:.2f} units")
-                    m2.metric("Stop-Loss (SL)", clean_cell(fmt_price(s_res['sl'])), f"-{s_res['sl_pct']:.2f}%", delta_color="inverse")
-                    m3.metric("Target 1 (T1)", clean_cell(fmt_price(s_res['tp1'])), f"price +{s_res['tp1_pct']:.2f}% | net +{s_res['tp1_net']:.2f}%")
-                    m4.metric("Target 2 (T2)", clean_cell(fmt_price(s_res['tp2'])), f"price +{s_res['tp2_pct']:.2f}% | net +{s_res['tp2_net']:.2f}%")
+                    if _can_show_entries(s_res, override_btc):
+                        m1, m2, m3, m4 = st.columns(4)
+                        m1.metric("Buy Entry", clean_cell(fmt_price(s_res['entry'])), f"{s_res['qty']:.2f} units")
+                        m2.metric("Stop-Loss (SL)", clean_cell(fmt_price(s_res['sl'])), f"-{s_res['sl_pct']:.2f}%", delta_color="inverse")
+                        m3.metric("Target 1 (T1)", clean_cell(fmt_price(s_res['tp1'])), f"price +{s_res['tp1_pct']:.2f}% | net +{s_res['tp1_net']:.2f}%")
+                        m4.metric("Target 2 (T2)", clean_cell(fmt_price(s_res['tp2'])), f"price +{s_res['tp2_pct']:.2f}% | net +{s_res['tp2_net']:.2f}%")
+                    else:
+                        st.warning(f"🔒 Entries Locked ({btc_tier})")
                     st.caption(f"Est. Time: ~{s_res['est_h']}h (Alt: ~{s_res['est_hours_alt']}h)  |  Protocol: {clean_cell(s_res.get('note'))}")
             elif s_res and s_res.get('dead'):
                 st.warning(f"💀 {search_coin.upper()}: {s_res['dead_reason']}.")
@@ -316,7 +365,7 @@ with tab_market:
                         ex_rows.append({"Coin": clean_cell(d.get('symbol')), "Type": "Failed", "Reason": clean_cell(d.get('dead_reason'))})
                     st.dataframe(pd.DataFrame(ex_rows), use_container_width=True, hide_index=True)
 
-            top_signals = [r for r in live_results if r['actionable'] and (btc_safe or override_btc)][:10]
+            top_signals = [r for r in live_results if r['actionable'] and _can_show_entries(r, override_btc)][:10]
             if top_signals:
                 st.markdown(f"#### ◈ Actionable OCO Setups (Top {len(top_signals)})")
                 for tp in top_signals:
@@ -343,14 +392,14 @@ with tab_market:
             if auto_scan and run_clicked:
                 time.sleep(900)
                 st.rerun()
-            show_levels = btc_safe or override_btc
             liquid_results = [r for r in live_results if float(r.get('vol_ratio', 0) or 0) >= 1.0]
             low_vol_results = [r for r in live_results if float(r.get('vol_ratio', 0) or 0) < 1.0]
 
             rows = []
             for r in liquid_results:
-                allow_row = show_levels and (r['score'] >= 3 or r.get('is_momentum'))
-                entry_txt = clean_cell(fmt_price(r.get('entry'))) if allow_row else ("🔒 BTC Bearish" if not show_levels else "— (<3/5)")
+                allow_row = _can_show_entries(r, override_btc) and (r['score'] >= 3 or r.get('is_momentum'))
+                lock_msg = f"🔒 {btc_tier}" if not _can_show_entries(r, override_btc) else "— (<3/5)"
+                entry_txt = clean_cell(fmt_price(r.get('entry'))) if allow_row else lock_msg
                 sl_txt = f"{clean_cell(fmt_price(r.get('sl')))} (-{r.get('sl_pct', 0):.2f}%)" if allow_row else "—"
                 t1_txt = f"{clean_cell(fmt_price(r.get('tp1')))} (net +{r.get('tp1_net', 0):.2f}%)" if allow_row else "—"
                 t2_txt = f"{clean_cell(fmt_price(r.get('tp2')))} (net +{r.get('tp2_net', 0):.2f}%)" if allow_row else "—"
@@ -434,8 +483,11 @@ with tab_tracker:
     all_df = ps.load()
     auto_df = all_df[all_df["source"].isin(["auto", "MOM", "MOM2", "shadow", "CTRL"])].copy()
     if not auto_df.empty:
-        st.dataframe(auto_df[["opened_at", "exchange", "source", "model_version", "eval_version", "passed_filters",
+        st.dataframe(auto_df[["opened_at", "exchange", "source", "btc_tier", "model_version", "eval_version", "passed_filters",
                               "filter_reason", "symbol", "tier", "score_pts", "t1_status", "t1_pnl_pct", "t2_status", "t2_pnl_pct"]].fillna("—"),
                      use_container_width=True, hide_index=True)
     else:
         st.info("ابھی کوئی آٹو یا کنٹرول سگنل ریکارڈ نہیں ہوا۔")
+
+
+
