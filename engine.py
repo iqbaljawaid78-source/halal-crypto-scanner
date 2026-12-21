@@ -10,12 +10,23 @@ session = requests.Session()
 session.headers.update({"User-Agent": "Mozilla/5.0"})
 MODEL_VERSION = "v3-20261219"
 
+BTC_TIER_CONFIG = {
+    "TIER2_DROP_24H": -2.5,
+    "TIER2_EXIT_DROP_24H": -2.0,
+    "TIER2_ADX_4H": 25.0,
+    "TIER2_EXIT_ADX_4H": 22.0,
+    "TIER3_DROP_24H": -4.5,
+    "TIER3_EXIT_DROP_24H": -3.8,
+    "TIER3_RSI_4H": 30.0,
+    "TIER3_EXIT_RSI_4H": 34.0,
+}
+
 CACHE_TTL_MAP = {
-    "15m": 300,     # 5 min
-    "30m": 300,     # 5 min
-    "1h": 600,      # 10 min
-    "4h": 1800,     # 30 min
-    "1d": 21600,    # 6 h
+    "15m": 300,
+    "30m": 300,
+    "1h": 600,
+    "4h": 1800,
+    "1d": 21600,
 }
 
 def _get_with_retry(url, params=None, timeout=5, retries=2):
@@ -147,7 +158,6 @@ def _fetch_klines_raw(s, interval, exch, limit):
             return None, "api error"
 
     return None, "no feed"
-
 def get_klines_with_reason(symbol, interval, exch="Binance", limit=75):
     s = symbol.strip().upper()
     if interval in ("15m", "30m"):
@@ -194,20 +204,114 @@ def calc_indicators_closed(df):
     adx = (((np.abs(pdi - mdi) / (pdi + mdi).replace(0, np.nan)) * 100).ewm(alpha=1/14, adjust=False).mean()).fillna(15).iloc[-1]
     return close.iloc[-1], ema20, ema50, rsi, atr, adx
 
+def compute_btc_tier(metrics, previous_tier=None):
+    """Pure hysteresis function: evaluates Tier 3 -> Tier 2 -> Tier 1 / BULLISH."""
+    cfg = BTC_TIER_CONFIG
+    prev = str(previous_tier or "").strip().upper()
+
+    if not metrics or not metrics.get("feed_ok", False):
+        return "TIER3_CRASH"
+
+    drop_24h = float(metrics.get("btc_24h_change", 0.0))
+    prev_drop_24h = float(metrics.get("prev_btc_24h_change", drop_24h))
+    rsi_4h = float(metrics.get("btc_rsi_4h", 50.0))
+    prev_rsi_4h = float(metrics.get("prev_btc_rsi_4h", rsi_4h))
+    adx_4h = float(metrics.get("btc_adx_4h", 0.0))
+    ema_1h_above = bool(metrics.get("btc_ema_1h_above", False))
+    ema_4h_above = bool(metrics.get("btc_ema_4h_above", False))
+
+    t3_trigger = (drop_24h <= cfg["TIER3_DROP_24H"]) or (rsi_4h <= cfg["TIER3_RSI_4H"])
+    if t3_trigger:
+        return "TIER3_CRASH"
+
+    if prev == "TIER3_CRASH":
+        exit_bar1 = (drop_24h > cfg["TIER3_EXIT_DROP_24H"]) and (rsi_4h > cfg["TIER3_EXIT_RSI_4H"])
+        exit_bar2 = (prev_drop_24h > cfg["TIER3_EXIT_DROP_24H"]) and (prev_rsi_4h > cfg["TIER3_EXIT_RSI_4H"])
+        if exit_bar1 and exit_bar2:
+            return "TIER2_SEVERE"
+        return "TIER3_CRASH"
+
+    t2_trigger = (drop_24h <= cfg["TIER2_DROP_24H"]) or ((not ema_1h_above) and (not ema_4h_above) and (adx_4h >= cfg["TIER2_ADX_4H"]))
+    if t2_trigger:
+        return "TIER2_SEVERE"
+
+    if prev == "TIER2_SEVERE":
+        stay_drop = drop_24h <= cfg["TIER2_EXIT_DROP_24H"]
+        stay_trend = (not ema_1h_above) and (not ema_4h_above) and (adx_4h >= cfg["TIER2_EXIT_ADX_4H"])
+        if stay_drop or stay_trend:
+            return "TIER2_SEVERE"
+
+    if ema_1h_above and ema_4h_above:
+        return "BULLISH"
+    return "TIER1_MILD"
+
 @st.cache_data(ttl=60)
-def check_btc_guard(exch):
+def fetch_btc_metrics(exch):
     df1, err1 = get_klines_with_reason("BTC", "1h", exch, 75)
     df4, err4 = get_klines_with_reason("BTC", "4h", exch, 60)
     if df1 is None or df4 is None or len(df1) < 35 or len(df4) < 35:
         reason = err1 or err4 or "insufficient candles"
-        return False, f"🔴 FEED UNAVAILABLE ({reason}) — Entries Locked", df1
+        return {"feed_ok": False, "error": reason}, df1
+
     c1, e1, _, _, _, adx1 = calc_indicators_closed(df1)
-    c4, e4, _, _, _, _ = calc_indicators_closed(df4)
-    if c1 >= e1 and c4 >= e4:
-        return True, f"🟢 BULLISH | ADX {adx1:.1f}", df1
-    return False, f"🔴 BEARISH | ADX {adx1:.1f}", df1
-def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol=0):
+    c4, e4, _, rsi4, _, adx4 = calc_indicators_closed(df4)
+
+    dfc1 = df1.iloc[:-1]
+    drop_24h = ((float(dfc1["close"].iloc[-1]) / float(dfc1["close"].iloc[-25])) - 1.0) * 100.0 if len(dfc1) >= 25 else 0.0
+    prev_drop_24h = ((float(dfc1["close"].iloc[-2]) / float(dfc1["close"].iloc[-26])) - 1.0) * 100.0 if len(dfc1) >= 26 else drop_24h
+
+    dfc4 = df4.iloc[:-1]
+    prev_rsi4 = calc_rsi_wilder(dfc4["close"].iloc[:-1], 14) if len(dfc4) >= 16 else float(rsi4)
+
+    metrics = {
+        "feed_ok": True,
+        "btc_24h_change": round(float(drop_24h), 2),
+        "prev_btc_24h_change": round(float(prev_drop_24h), 2),
+        "btc_rsi_4h": round(float(rsi4), 1),
+        "prev_btc_rsi_4h": round(float(prev_rsi4), 1),
+        "btc_adx_1h": round(float(adx1), 1),
+        "btc_adx_4h": round(float(adx4), 1),
+        "btc_ema_1h_above": bool(c1 >= e1),
+        "btc_ema_4h_above": bool(c4 >= e4),
+        "btc_ema_state_1h": "ABOVE" if c1 >= e1 else "BELOW",
+        "btc_ema_state_4h": "ABOVE" if c4 >= e4 else "BELOW",
+    }
+    return metrics, df1
+
+def evaluate_btc_guard(exch, previous_tier=None):
+    metrics, df1 = fetch_btc_metrics(exch)
+    tier = compute_btc_tier(metrics, previous_tier=previous_tier)
+    metrics["btc_tier"] = tier
+
+    if not metrics.get("feed_ok"):
+        status = f"🔴 TIER 3 — FEED UNAVAILABLE ({metrics.get('error', 'no feed')}) — Locked"
+        return False, tier, status, metrics, df1
+
+    d24 = metrics["btc_24h_change"]
+    adx1 = metrics["btc_adx_1h"]
+    adx4 = metrics["btc_adx_4h"]
+    rsi4 = metrics["btc_rsi_4h"]
+
+    if tier == "BULLISH":
+        status = f"🟢 BULLISH | 24h {d24:+.1f}% | ADX(1h) {adx1:.0f} · ADX(4h) {adx4:.0f}"
+        return True, tier, status, metrics, df1
+    elif tier == "TIER1_MILD":
+        status = f"🟡 TIER 1 MILD BEARISH | 24h {d24:+.1f}% | ADX(1h) {adx1:.0f} · ADX(4h) {adx4:.0f}"
+        return False, tier, status, metrics, df1
+    elif tier == "TIER2_SEVERE":
+        status = f"🟠 TIER 2 SEVERE BEARISH | 24h {d24:+.1f}% | ADX(4h) {adx4:.0f} · RSI(4h) {rsi4:.0f}"
+        return False, tier, status, metrics, df1
+    else:
+        status = f"🔴 TIER 3 CRASH / LOCKED | 24h {d24:+.1f}% | RSI(4h) {rsi4:.0f} · ADX(4h) {adx4:.0f}"
+        return False, tier, status, metrics, df1
+
+def check_btc_guard(exch, previous_tier=None):
+    btc_safe, _, status, _, df1 = evaluate_btc_guard(exch, previous_tier=previous_tier)
+    return btc_safe, status, df1
+def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol=0, btc_tier=None):
     sym = coin.strip().upper()
+    resolved_tier = str(btc_tier or ("BULLISH" if btc_safe else "TIER1_MILD")).upper()
+
     df_1h, err_1h = get_klines_with_reason(sym, "1h", exch, 75)
     if df_1h is None:
         return {"coin": sym, "symbol": sym, "dead": True, "status_type": "failed", "dead_reason": err_1h or "no feed"}
@@ -221,7 +325,6 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     if d_reason:
         return {"coin": sym, "symbol": sym, "dead": True, "status_type": "dead", "dead_reason": d_reason}
 
-    # صرف ریکارڈنگ کے لیے 1h والیوم میٹرکس (اسکور، ٹائر یا فلٹر میں استعمال نہیں ہوتے)
     v1h_series = h1_closed["volume"].dropna()
     if len(v1h_series) >= 2:
         last_1h_vol = float(v1h_series.iloc[-1])
@@ -233,7 +336,11 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         vol_ratio_1h, vol_pct_1h = "", ""
 
     ranges = {"15m": (55, 65), "30m": (53, 63), "1h": (50, 62), "4h": (48, 60), "1d": (45, 58)}
-    score, tf_details, tf_ok, tf_data = 0, [], [], {}
+    score = 0
+    tf_details = list()
+    tf_ok = list()
+    tf_data = dict()
+
     for tf, (low_r, high_r) in ranges.items():
         if tf == "1h":
             df, err_tf = df_1h, None
@@ -307,7 +414,9 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     bearish_smart_ok = bool(
         (score >= 4) and (vol_ratio >= 2.0) and (adx1h >= 25.0) and (c1h > e20_1h) and wick_ok
     )
-    if btc_safe:
+    if resolved_tier == "TIER3_CRASH":
+        actionable = False
+    elif resolved_tier == "BULLISH" and btc_safe:
         actionable = (score >= 4) and (not low_vol) and good_rr
     else:
         actionable = bearish_smart_ok and good_rr
@@ -318,6 +427,7 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     )
 
     is_momentum = bool(
+        (resolved_tier != "TIER3_CRASH") and
         (65.0 <= rsi15 <= 80.0) and
         (65.0 <= rsi1h <= 80.0) and
         (vol_ratio >= 2.0) and
@@ -330,7 +440,7 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     mom2_t1 = live_entry * (1 + 0.012 + total_fee)
     mom_fresh_dist = round(abs(float(rsi15) - 65.0), 2) if is_momentum else 999.0
 
-    flag_list = []
+    flag_list = list()
     if is_bull_runner:
         flag_list.append("strong_trend")
     if bearish_smart_ok:
@@ -343,8 +453,10 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         flag_list.append("low_vol")
     flags_str = ";".join(flag_list)
 
-    block_reasons = []
-    if not btc_safe and not bearish_smart_ok:
+    block_reasons = list()
+    if resolved_tier == "TIER3_CRASH":
+        block_reasons.append("btc_tier3_crash")
+    elif not btc_safe and not bearish_smart_ok:
         block_reasons.append("smart_bearish_filter")
     if score < 4:
         block_reasons.append(f"score_{score}/5")
@@ -358,7 +470,9 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
     passed_filters = "yes" if actionable else "no"
     filter_reason = "passed" if actionable else (";".join(block_reasons) if block_reasons else "not_actionable")
 
-    if is_momentum:
+    if resolved_tier == "TIER3_CRASH":
+        note = "🔴 Blocked by BTC Tier 3 Crash Lock"
+    elif is_momentum:
         fresh_tag = "Fresh <70" if rsi15 <= 70.0 else "Late >70"
         note = f"⚡ Momentum 1% ({fresh_tag}, RSI {rsi15:.0f})"
         combined_status = f"⚡ Momentum | {m_state}"
@@ -387,7 +501,8 @@ def analyze_coin(coin, exch, btc_safe, total_fee, t1_net, t2_net, capital, q_vol
         "source": "MOM" if is_momentum else "auto",
         "tier": f"{score}/5", "score": score, "score_n": score, "score_pts": f"{pts:.1f} pts", "pct": pts,
         "q_vol": q_vol, "display": f"{sym} {score}/5 ({pts:.1f} pts)", "cap": combined_status,
-        "btc_state": "BULLISH" if btc_safe else "BEARISH", "actionable": actionable, "good_rr": good_rr,
+        "btc_state": "BULLISH" if btc_safe else "BEARISH", "btc_tier": resolved_tier,
+        "actionable": actionable, "good_rr": good_rr,
         "passed_filters": passed_filters, "filter_reason": filter_reason,
         "is_momentum": is_momentum, "mom_t1": mom_t1, "mom2_sl": mom2_sl, "mom2_t1": mom2_t1,
         "mom_fresh_dist": mom_fresh_dist,
