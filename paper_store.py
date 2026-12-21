@@ -404,3 +404,77 @@ def refresh_open_trades(source_filter=None):
         _save_local(df)
 
     return done, errors
+def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
+    if not items:
+        return 0
+    df = load()
+    now_dt = now_utc()
+    existing_open = set()
+    recent_pairs = set()
+
+    if not df.empty:
+        for _, r in df.iterrows():
+            sym = str(r.get("symbol", "")).strip()
+            src = str(r.get("source", "")).strip()
+            if str(r.get("status", "")).strip() == "OPEN":
+                existing_open.add((sym, src))
+            try:
+                if (now_dt - datetime.fromisoformat(str(r.get("opened_at", "")))).total_seconds() < 14400:
+                    recent_pairs.add((sym, src))
+            except Exception:
+                pass
+
+    new_rows = []
+    base_ts = int(time.time())
+    for idx, (sig, source) in enumerate(items):
+        sym = str(sig["symbol"]).strip()
+        src = str(source).strip()
+        if (sym, src) in existing_open or (sym, src) in recent_pairs:
+            continue
+        existing_open.add((sym, src))
+        recent_pairs.add((sym, src))
+
+        ov_val = sig.get("override_tag") or ("ON" if override_used else "OFF")
+        final_scan_id = str(scan_id or sig.get("scan_id", ""))
+
+        row = {c: "" for c in COLS}
+        row.update({
+            "id": f"{sym}-{src}-{base_ts}-{idx}",
+            "symbol": sym, "exchange": str(sig["exchange"]),
+            "source": src, "model_version": str(sig.get("model_version", MODEL_VERSION)),
+            "eval_version": "",
+            "scan_id": final_scan_id,
+            "opened_at": now_dt.isoformat(),
+            "entry": str(sig["entry"]), "sl": str(sig["sl"]),
+            "t1": str(sig["t1"]), "t2": str(sig["t2"]),
+            "exit_target": "BOTH", "est_hours": str(sig["est_hours"]),
+            "est_hours_alt": str(sig.get("est_hours_alt", sig["est_hours"])),
+            "score_n": str(sig["score_n"]), "score_pts": str(sig["score_pts"]),
+            "tier": str(sig.get("tier", f"{sig['score_n']}/5")),
+            "btc_state": str(sig.get("btc_state", "UNKNOWN")),
+            "override": str(ov_val),
+            "vol_ratio": str(sig.get("vol_ratio", "")),
+            "vol_ratio_1h": str(sig.get("vol_ratio_1h", "")),
+            "vol_pct_1h": str(sig.get("vol_pct_1h", "")),
+            "passed_filters": str(sig.get("passed_filters", "")),
+            "filter_reason": str(sig.get("filter_reason", "")),
+            "flags": str(sig.get("flags", "")),
+            "rsi_15m": str(sig.get("rsi_15m", "")),
+            "adx_1h": str(sig.get("adx_1h", "")),
+            "atr1h_pct": str(sig.get("atr1h_pct", "")),
+            "candles_used": "0", "last_candle_time": "",
+            "capital": str(capital), "fee_pct": str(fee_pct), "status": "OPEN",
+        })
+        new_rows.append(row)
+
+    if not new_rows:
+        return 0
+
+    new_df = pd.DataFrame(new_rows)
+    is_gs, _ = get_storage_status()
+    if is_gs:
+        _append_rows_gsheet(new_df)
+    else:
+        merged = new_df if df.empty else pd.concat([df, new_df], ignore_index=True)
+        _save_local(merged)
+    return len(new_rows)
