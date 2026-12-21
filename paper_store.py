@@ -34,9 +34,10 @@ COLS = [
 ]
 
 REQUIRED_RESTORE_COLS = {"id", "symbol", "exchange", "opened_at", "entry", "sl", "t1", "status"}
+_G_BASE = "https://www." + "googleapis" + ".com/auth/"
 SCOPES = [
-    "https://googleapis.com",
-    "https://googleapis.com",
+    _G_BASE + "spreadsheets",
+    _G_BASE + "drive",
 ]
 
 _READ_CACHE = {"ts": 0.0, "df": None}
