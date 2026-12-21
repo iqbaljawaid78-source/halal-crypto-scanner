@@ -1,3 +1,9 @@
+## Round 5 — Step B: UI-Free `scan_runner.py` Refactor & Headless Cache Shim
+* **Files Changed:** `cache_shim.py` (new), `scan_runner.py` (new), `engine.py`, `app.py`, `CHANGELOG.md`
+* **Exact Implementation:**
+  * Created `cache_shim.py` supporting both bare `@cache_data` and `@cache_data(ttl=...)` decorators without `streamlit` installed in headless environments.
+  * Removed direct `streamlit` dependency from `engine.py`; verified zero `st.*` calls in headless execution path (`engine.py`, `paper_store.py`, `scan_runner.py`, `paper_engine.py`, `market_health.py`, `helpers.py`, `momentum_guard.py`).
+  * Extracted watchlist scanning, batch trade logging, and `scans`-tab summary logging into `scan_runner.py`; enforced source isolation so `scan_source="app"` logs only `actionable` trades while `scan_source="cron"` logs `actionable`, `shadow`, and `CTRL`.
 ## Round 5 — Step A: 3-Tier BTC Bearish Protection, Hysteresis & Scans Tab
 
 ### 1. Centralized BTC Tier Configuration & Hysteresis (`engine.py`, `test_btc_tiers.py`)
