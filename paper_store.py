@@ -20,6 +20,8 @@ COLS = [
     "t2_status", "t2_pnl_pct", "t2_pnl_usdt", "t2_hit_h", "t2_verdict"
 ]
 
+REQUIRED_RESTORE_COLS = {"id", "symbol", "exchange", "opened_at", "entry", "sl", "t1", "status"}
+
 def now_utc():
     return datetime.now(timezone.utc)
 
@@ -59,12 +61,53 @@ def save(df):
     df = normalize_df(df)
     df.to_csv(FILE, index=False)
 
+def preview_merge_restore(uploaded_df):
+    if uploaded_df is None or uploaded_df.empty:
+        return False, "اپ لوڈ کی گئی فائل خالی ہے۔", {}
+    missing = REQUIRED_RESTORE_COLS - set(uploaded_df.columns)
+    if missing:
+        return False, f"غلط فارمیٹ — یہ ضروری کالمز غائب ہیں: {', '.join(sorted(missing))}", {}
+
+    up_norm = normalize_df(uploaded_df)
+    up_norm = up_norm[up_norm["id"].astype(str).str.strip() != ""].copy()
+    up_norm = up_norm.drop_duplicates(subset=["id"], keep="first")
+
+    curr_df = load()
+    existing_ids = set(curr_df["id"].astype(str).str.strip()) if not curr_df.empty else set()
+
+    new_mask = ~up_norm["id"].astype(str).str.strip().isin(existing_ids)
+    new_df = up_norm[new_mask].copy()
+
+    uploaded_total = len(uploaded_df)
+    new_count = len(new_df)
+    skipped_count = uploaded_total - new_count
+
+    stats = {
+        "current_rows": len(curr_df),
+        "uploaded_rows": uploaded_total,
+        "new_rows": new_count,
+        "skipped_dups": skipped_count,
+        "new_df": new_df,
+    }
+    return True, "OK", stats
+
+def apply_merge_restore(uploaded_df):
+    ok, msg, stats = preview_merge_restore(uploaded_df)
+    if not ok:
+        return False, msg
+    curr_df = load()
+    new_df = stats["new_df"]
+    if new_df.empty:
+        return True, f"کوئی نئی قطار شامل نہیں ہوئی (تمام {stats['skipped_dups']} قطاریں پہلے سے موجود تھیں)۔"
+    merged = new_df if curr_df.empty else pd.concat([curr_df, new_df], ignore_index=True)
+    save(merged)
+    return True, f"کامیابی سے {stats['new_rows']} نئی قطاریں شامل ہو گئیں ({stats['skipped_dups']} ڈپلیکیٹس نظرانداز ہوئیں)۔"
+
 def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id=""):
     df = load()
     if ((df["symbol"] == sig["symbol"]) & (df["status"] == "OPEN") & (df["source"] == source)).any():
         return False, "اس کوائن کا پریکٹس ٹریڈ پہلے سے کھلا ہے۔"
 
-    # 4 گھنٹے (14400 سیکنڈ) کا کول ڈاؤن فی (coin, source) جوڑے پر
     recent = df[(df["symbol"] == sig["symbol"]) & (df["source"] == source)]
     for _, r in recent.iterrows():
         try:
@@ -120,7 +163,6 @@ def refresh_open_trades(source_filter=None):
     if open_rows.empty:
         return 0, []
 
-    # ہر (symbol, exchange) کے لیے سب سے پرانا opened_at نکالیں تاکہ کینڈلز صرف ایک بار فیچ ہوں
     earliest_by_pair = {}
     for _, r in open_rows.iterrows():
         pair = (r["symbol"], r["exchange"])
@@ -163,4 +205,3 @@ def refresh_open_trades(source_filter=None):
 
     save(df)
     return done, errors
-
