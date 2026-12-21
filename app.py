@@ -144,21 +144,23 @@ if ui_mode != "📱 Mobile":
     st.write("")
 
 def _log_scan_batches(live_results, scan_id, override_used):
+    batch_items = []
     actionable_list = [r for r in live_results if r["actionable"] and (btc_safe or override_used)][:10]
     for tp in actionable_list:
         sig_source = "MOM" if tp.get("is_momentum") else "auto"
-        ps.add_trade(tp, capital, total_fee * 100, override_used=override_used, source=sig_source, scan_id=scan_id)
+        batch_items.append((tp, sig_source))
 
     shadow_candidates = [r for r in live_results if int(r.get("score", 0)) >= 2 and not r.get("actionable")]
     shadow_candidates.sort(key=lambda x: (int(x.get("score", 0)), float(x.get("pct", 0))), reverse=True)
     for sh in shadow_candidates[:15]:
-        ps.add_trade(sh, capital, total_fee * 100, override_used=override_used, source="shadow", scan_id=scan_id)
+        batch_items.append((sh, "shadow"))
 
     if live_results:
         ctrl_sample = random.sample(live_results, min(10, len(live_results)))
         for ct in ctrl_sample:
-            ps.add_trade(ct, capital, total_fee * 100, override_used=override_used, source="CTRL", scan_id=scan_id)
+            batch_items.append((ct, "CTRL"))
 
+    ps.add_trades_batch(batch_items, capital, total_fee * 100, override_used=override_used, scan_id=scan_id)
     return actionable_list
 
 def _execute_watchlist_scan(override_used=False):
@@ -224,7 +226,7 @@ if ui_mode == "📱 Mobile":
         st.session_state.rs_results,
         watchlist_coins,
         exchange_name=exchange,
-        btc_safe=btc_safe,
+        btc_bullish=btc_safe,
         btc_status=btc_status,
         capital=capital,
         fee_pct=total_fee * 100,
