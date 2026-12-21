@@ -114,6 +114,12 @@ with st.sidebar:
     ntfy_topic = st.text_input("ntfy Alert Channel", placeholder="Enter topic name")
     auto_scan = st.checkbox("Auto-Scan (15m Cycle)", value=False)
     losses_today = st.number_input("Daily Stop-Loss Counter", min_value=0, max_value=5, value=0)
+        st.divider()
+    _is_gs, _storage_label = ps.get_storage_status()
+    if _is_gs:
+        st.success(f"🟢 {_storage_label}")
+    else:
+        st.warning(f"🟡 {_storage_label}")
 btc_safe, btc_status, btc_1h_df = check_btc_guard(exchange)
 render_ticker(exchange, btc_status, target_t1_net, target_t2_net)
 
