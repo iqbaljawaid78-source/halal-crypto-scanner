@@ -76,6 +76,8 @@ def _get_gsheet_creds():
     if not url or not raw_sa or gspread is None or Credentials is None:
         return None, None
     try:
+                if isinstance(raw_sa, str):
+            raw_sa = raw_sa.replace("\\n", "\n").replace("\n", "\\n")
         info = json.loads(raw_sa) if isinstance(raw_sa, str) else dict(raw_sa)
         return url, info
     except Exception:
