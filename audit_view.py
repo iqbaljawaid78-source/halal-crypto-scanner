@@ -56,7 +56,6 @@ def render_audit(closed_df):
 
     df = closed_df.copy()
 
-    # 1. ماڈل ورژن فلٹر (کبھی مختلف ورژنز کو خاموشی سے نہ ملائیں)
     versions = sorted([v for v in df["model_version"].astype(str).unique() if v.strip()], reverse=True)
     if not versions:
         versions = ["unknown"]
@@ -107,10 +106,8 @@ def render_audit(closed_df):
         st.warning(f"منتخب کردہ ورژن (`{ver_choice}`) اور دورانیے ({tf_choice}) میں کوئی بند ٹریڈ نہیں ملی۔")
         return
 
-    # Overall Summary اور چارٹس سے shadow اور CTRL کو خارج کریں
     strategy_df = df[~df["source"].astype(str).isin(["shadow", "CTRL"])].copy()
 
-    # 2. مجموعی خلاصہ (Overall Summary — shadow اور CTRL کے بغیر)
     st.markdown(f"##### 🏆 مجموعی خلاصہ — `{ver_choice}` (Excluding Shadow & CTRL)")
     overall = _calc_group_stats(strategy_df)
     if overall:
@@ -124,7 +121,6 @@ def render_audit(closed_df):
     else:
         st.info("اس دورانیے میں ابھی صرف Shadow / CTRL ٹریڈز بند ہوئی ہیں۔")
 
-    # 3. مجموعی چارٹ اور کوائن وار چارٹ (سبز = TP, لال = SL, سرمئی = EXPIRED)
     if not strategy_df.empty:
         st.markdown("##### 📊 مجموعی نتائج اور کوائنز کا چارٹ (TP / SL / EXPIRED)")
         ch_col1, ch_col2 = st.columns([1.2, 2.3])
@@ -162,11 +158,9 @@ def render_audit(closed_df):
         with st.expander(f"🪙 کوائنز کے لحاظ سے مکمل جدول ({len(coin_df)} Coins)"):
             st.dataframe(coin_df, use_container_width=True, hide_index=True)
 
-    # 4. کیٹیگری کے لحاظ سے الگ الگ آڈٹ (بشمول Shadow اور CTRL اپنی الگ قطاروں میں)
     st.markdown("##### 📂 کیٹیگری اور کنٹرول موازنہ (Category & Control Audit)")
 
     src_col = df["source"].astype(str)
-    btc_col = df["btc_state"].astype(str).str.upper()
 
     categories = [
         ("🟢 Bullish Market Setups (Excl. Shadow/CTRL)", strategy_df[strategy_df["btc_state"].astype(str).str.upper() == "BULLISH"]),
@@ -192,7 +186,35 @@ def render_audit(closed_df):
     if cat_rows:
         st.dataframe(pd.DataFrame(cat_rows), use_container_width=True, hide_index=True)
 
-    # 5. بند ٹریڈز کی تفصیلی فہرست
+    st.markdown("##### 🛡️ BTC Tier تقسیم (Actionable vs Shadow vs CTRL)")
+    tier_col = df["btc_tier"].astype(str).str.upper().replace("", "UNKNOWN")
+    tier_labels = [
+        ("🟢 BULLISH", "BULLISH"),
+        ("🟡 TIER1_MILD", "TIER1_MILD"),
+        ("🟠 TIER2_SEVERE", "TIER2_SEVERE"),
+        ("🔴 TIER3_CRASH", "TIER3_CRASH"),
+        ("⚪ UNKNOWN (Legacy)", "UNKNOWN"),
+    ]
+    group_defs = [
+        ("Actionable", ~src_col.isin(["shadow", "CTRL"])),
+        ("Shadow", src_col == "shadow"),
+        ("CTRL", src_col == "CTRL"),
+    ]
+    tier_rows = []
+    for t_disp, t_key in tier_labels:
+        for g_name, g_mask in group_defs:
+            sub_t = df[(tier_col == t_key) & g_mask]
+            stats = _calc_group_stats(sub_t)
+            if stats:
+                row = {"BTC Tier": t_disp, "Group": g_name}
+                row.update(stats)
+                tier_rows.append(row)
+
+    if tier_rows:
+        st.dataframe(pd.DataFrame(tier_rows), use_container_width=True, hide_index=True)
+    else:
+        st.caption("ابھی تک کسی BTC Tier کی بند ٹریڈ دستیاب نہیں۔")
+
     with st.expander(f"📜 بند ٹریڈز کا تفصیلی ریکارڈ ({len(df)})"):
         c_disp = pd.DataFrame(index=df.index)
         c_disp["symbol"] = df["symbol"]
@@ -201,6 +223,7 @@ def render_audit(closed_df):
         c_disp["passed"] = df["passed_filters"].replace("", "—")
         c_disp["reason"] = df["filter_reason"].replace("", "—")
         c_disp["btc"] = df["btc_state"]
+        c_disp["btc_tier"] = df["btc_tier"].replace("", "—")
         c_disp["status"] = df["status"]
         c_disp["t1_status"] = df["t1_status"]
         c_disp["t2_status"] = df["t2_status"]
@@ -221,3 +244,4 @@ def render_audit(closed_df):
             "hit_h": lambda x: f"{x:.2f}h" if pd.notnull(x) else "—",
         })
         st.dataframe(sty, use_container_width=True, hide_index=True)
+
