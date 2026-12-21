@@ -1,48 +1,44 @@
 # CHANGELOG — Shariah Quant Terminal (`v3-20261219` / `eval_version: v3-be`)
 
-## Round 2 Fixes
+## Round 3 Fixes & UI Streamlining
 
-### 1. 1h Volume Recording Columns (`engine.py`, `paper_store.py`)
-* **Files Changed:** `engine.py`, `paper_store.py`
-* **Exact Rules & Thresholds:**
-  * Added `vol_ratio_1h` (last closed 1h volume divided by the median of the previous 24 closed hourly volumes: `h1_closed['volume'].iloc[-1] / h1_closed['volume'].iloc[-25:-1].median()`) and `vol_pct_1h` (percentage of the previous 72 closed hourly volumes strictly below the last closed 1h volume: `(h1_closed['volume'].iloc[-73:-1] < last_1h_vol).mean() * 100.0`).
-  * Recorded both columns in `paper_trades.csv` for every new trade across all sources.
-  * **Score & Filter Isolation:** Neither `vol_ratio_1h` nor `vol_pct_1h` is used in scoring, tiers, or entry filters; existing `vol_ratio` (15m closed volume vs 20-bar mean) remains unchanged.
-  * **Correction Note:** Removed the prior 20-coin comparison table from the report because historical `paper_trades.csv` rows did not store 1h volume data.
+### 1. Mobile Compact View & Disclaimers (`mobile_view.py`, `app.py`)
+* **Files Changed:** `mobile_view.py` (new module), `app.py`
+* **Exact Rules & Text:**
+  * Added a third view mode (`"📱 Mobile"`) in `app.py` without altering Pro Terminal scoring, filters, or audit logic.
+  * Displayed the exact `simple_view.py` Urdu disclaimer at both the top and bottom of `mobile_view.py`:
+    `سیکھنے اور پریکٹس کے لیے سادہ اسکرین۔ یہ سرمایہ کاری کا مشورہ نہیں اور کسی منافع کی ضمانت نہیں۔`
+  * Verified zero occurrences of `"safe"` or profit-guarantee wording anywhere in `mobile_view.py`.
+  * Included single-line compact rows with coloured tier/category discs (`🟢 Optimal`, `🔵 Strong`, `🟡 Watch`, `🟠 ⚡ Momentum`, `🟡 ⚡ Building Momentum`, `🟣 🧭 RS`, `🔴 🚀 Top Mover`), direct exchange links, practice trade buttons, and expandable `📋 Copy Signal` blocks.
+  * Streamlined Pro Terminal navigation in `app.py` from 6 tabs into 3 consolidated tabs (`📡 Market Scanner`, `🧪 Practice & Signals`, `📊 Signal Tracker`).
 
-### 2. Logging Caps, Per-`(coin, source)` Cooldown, Parallel Refresh & Audit Exclusion (`app.py`, `paper_store.py`, `audit_view.py`)
-* **Files Changed:** `app.py`, `paper_store.py`, `audit_view.py`
-* **Exact Rules & Thresholds:**
-  * **Per-`(coin, source)` 4h Cooldown:** Enforced the `14400`-second (4-hour) cooldown per `(symbol, source)` pair in `paper_store.add_trade` (`df[(df["symbol"] == sig["symbol"]) & (df["source"] == source)]`).
-  * **Scan Logging Caps:** Actionable setups capped at `10` (`[:10]`); `shadow` setups (`score >= 2` and `actionable == False`, sorted descending by `(score, pct)`) capped at `15` (`[:15]`); `CTRL` random baseline sample capped at `10` (`random.sample(live_results, min(10, len(live_results)))`).
-  * **Parallel Trade Refresh:** Updated `paper_store.refresh_open_trades` to fetch 5m candles once per unique `(symbol, exchange)` pair in parallel via `ThreadPoolExecutor(max_workers=8)` and reuse fetched candles across all open trades for that symbol (~`1.5s–3.5s` for 100 open trades across ~25–40 unique symbols, or ~`5s–7s` if all 100 symbols are unique).
-  * **Audit Headline Isolation:** Excluded `shadow` and `CTRL` rows from `Overall Summary`, top charts, and Bullish/Bearish strategy rows in `audit_view.py`; displayed `Shadow (Score >= 2, Rejected)` and `CTRL (10 Random Baseline)` only in their own rows in the Category & Control Audit table.
-  * **Scan Diagnostics & Compatibility:** `analyze_coin` returns structured dicts with `status_type` (`"dead"`, `"new listing"`, `"failed"`) and `dead_reason`. `app.py` filters `live_results = [r for r in results if not r.get('dead')]` before sorting, table rendering, Lite mode, and Top Movers, and displays `Scanned | Dead | New Listing | Failed` counts with an expander for failed coins.
+### 2. Non-Overwriting Merge Restore with Column Validation (`paper_store.py`, `paper_ui.py`)
+* **Files Changed:** `paper_store.py`, `paper_ui.py`
+* **Exact Rules:**
+  * Replaced blind CSV overwrite on restore with `preview_merge_restore(uploaded_df)` and `apply_merge_restore(uploaded_df)` inside `paper_store.py`.
+  * Validates required columns (`{"id", "symbol", "exchange", "opened_at", "entry", "sl", "t1", "status"}`) before allowing merge.
+  * Deduplicates and merges strictly by `id` against current `paper_trades.csv`, displaying exact preview counts (`current rows / uploaded rows / new rows added / duplicates skipped`) and requiring explicit checkbox confirmation (`pt_confirm_merge`) before writing.
 
-### 3. BTC Guard Fail-Closed & Data Layer Caching (`engine.py`)
-* **Files Changed:** `engine.py`
-* **Exact Rules & Thresholds:**
-  * Cached `check_btc_guard(exch)` with `@st.cache_data(ttl=60)` and enforced **fail-closed** behavior (`btc_safe=False`, entries locked) whenever BTC 1h or 4h feed data is unavailable (`< 35` candles).
-  * Added timeframe kline caching (`15m`/`30m`: `300s`, `1h`: `600s`, `4h`: `1800s`, `1d`: `21600s`), 2-retry exponential backoff (`_get_with_retry`), HTTP `429` rate-limit classification, and explicit error reasons (`"new listing"`, `"no feed"`, `"api error"`, `"rate limited"`).
+### 3. Backup Reminder (`paper_ui.py`)
+* **Files Changed:** `paper_ui.py`
+* **Exact Text:** Added visible warning notice adjacent to `⬇ Backup CSV`:
+  `last backup reminder: download a backup before every code change`
 
-### 4. Consistent RSI Edge-Case Handling (`engine.py`, `relative_strength.py`)
-* **Files Changed:** `engine.py`, `relative_strength.py`
-* **Exact Rules:** Unified Wilder RSI(14) edge cases across both modules: when both average gain and average loss are `0.0`, return `50.0`; when average loss is `0.0` (and gain `> 0`), return `100.0`.
+### 4. Persistent Storage & Scheduled Refresh Design (Design Proposal Only)
+* **Status:** Documented design comparing Google Sheets (`gspread` + Service Account) vs hosted PostgreSQL (Supabase/Neon), credential placement in `st.secrets` and GitHub Actions Secrets, `paper_store.py` encapsulation, and a 30-minute GitHub Actions cron refresh workflow. Recommended Google Sheets; awaiting explicit user approval before writing any storage integration code.
 
-### 5. Requirements & Cloud Settings (`requirements.txt`, `app.py`, `.gitignore`)
-* **Exact Status:** Left `requirements.txt` untouched pending installation log output; confirmed hard-coded credentials are removed and authentication reads `APP_USER` and `APP_PASS` from `st.secrets` using `hmac.compare_digest` with a 300-second lockout after 5 failed attempts.
+---
+
+## Round 2 Summary (`v3-20261219` / `eval_version: v3-be`)
+* **1h Volume Recording (`engine.py`, `paper_store.py`):** Added `vol_ratio_1h` (last closed 1h volume / median of previous 24 closed 1h volumes) and `vol_pct_1h` (percentile share of previous 72 closed 1h volumes below last closed 1h volume) for logging across all sources without altering scoring, tiers, or filters.
+* **Logging Caps, Cooldown & Parallel Refresh (`app.py`, `paper_store.py`, `audit_view.py`):** Capped actionable auto-logs at `10`, `shadow` (`score >= 2`, rejected) at `15`, and `CTRL` (random baseline) at `10` per scan; enforced 4-hour (`14400s`) cooldown per `(coin, source)` pair; parallelized `refresh_open_trades` (`ThreadPoolExecutor(max_workers=8)`) with per-`(symbol, exchange)` candle caching; excluded `shadow` and `CTRL` from `Overall Summary` headline metrics.
+* **BTC Guard & Data Layer (`engine.py`, `relative_strength.py`):** Made `check_btc_guard` fail-closed (`btc_safe=False`) on unavailable feed with `@st.cache_data(ttl=60)`; added timeframe kline caching (`15m/30m: 300s`, `1h: 600s`, `4h: 1800s`, `1d: 21600s`), 2-retry exponential backoff, HTTP `429` handling, structured non-live reasons (`new listing`, `no feed`, `api error`, `rate limited`), and unified Wilder RSI(14) edge cases (`100.0` on zero loss, `50.0` on zero gain & loss).
+* **Pinned Dependencies (`requirements.txt`):** Pinned `streamlit==1.68.0`, `pandas==3.1.2`, `numpy==2.5.5`, `requests==2.34.2` from Streamlit Cloud Python `3.14.11` logs.
 
 ---
 
 ## Round 1 Summary (`v3-20261219` / `eval_version: v3-be`)
-* **Versions & Columns:** `MODEL_VERSION = "v3-20261219"`, `EVAL_VERSION = "v3-be"`, added `eval_version`, `scan_id`, `passed_filters`, `filter_reason`, `flags`, `rsi_15m`, `adx_1h`, `atr1h_pct` to `paper_trades.csv`, plus `model_version` filter in `audit_view.py`.
+* **Versions & Columns:** `MODEL_VERSION = "v3-20261219"`, `EVAL_VERSION = "v3-be"`, added `eval_version`, `scan_id`, `passed_filters`, `filter_reason`, `flags`, `rsi_15m`, `adx_1h`, `atr1h_pct`, plus `model_version` filter in `audit_view.py`.
 * **Momentum Split:** Preserved `MOM` (`1.5%` max SL, `1.0%` net target), added `MOM2` (`1.0%` max SL, `1.2%` net target), and labelled `RSI >= 58` candidates `MOM-F` (`not a confirmed signal`).
-* **Halal List & Copy:** Restored original 218-ticker `HALAL_COINS_LIST` verbatim; updated `simple_view.py` disclaimers and `top_movers.py` Urdu labels.
+* **Halal List, Security & Copy:** Restored original 218-ticker `HALAL_COINS_LIST`; moved authentication to `st.secrets` (`APP_USER`, `APP_PASS`) with `hmac.compare_digest` and 5-minute lockout after 5 wrong tries; updated `simple_view.py` disclaimers and `top_movers.py` Urdu labels.
 * **Break-Even & Charts:** Implemented `BE` status with `0.05%` slippage and same-candle check on `T1` touch; added `#2e7d32`/`#c62828`/`#9e9e9e` chart colours and dual win rates (`TP vs SL` and `Incl. Exp/BE`).
-### 6. Pinned Dependencies (`requirements.txt`)
-* **Files Changed:** `requirements.txt`
-* **Exact Versions Pinned from Streamlit Cloud Install Log (`Python 3.14.11`):**
-  * `streamlit==1.68.0`
-  * `pandas==3.1.2`
-  * `numpy==2.5.5`
-  * `requests==2.34.2`
