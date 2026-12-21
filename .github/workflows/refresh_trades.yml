@@ -33,12 +33,22 @@ jobs:
           GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
         run: |
           python - << 'EOF'
+          import ast
           import sys
           import time
           from datetime import datetime, timezone
           import paper_store as ps
           from scan_runner import run_watchlist_scan
-          from ui_layout import HALAL_COINS_LIST
+
+          def load_watchlist_without_streamlit():
+              with open("ui_layout.py", "r", encoding="utf-8") as f:
+                  tree = ast.parse(f.read(), filename="ui_layout.py")
+              for node in tree.body:
+                  if isinstance(node, ast.Assign):
+                      for target in node.targets:
+                          if isinstance(target, ast.Name) and target.id == "HALAL_COINS_LIST":
+                              return ast.literal_eval(node.value)
+              raise RuntimeError("HALAL_COINS_LIST not found in ui_layout.py")
 
           t0 = time.time()
           ok, status = ps.get_storage_status()
@@ -52,8 +62,9 @@ jobs:
           for e in errs:
               print(f"Refresh note: {e}")
 
-          # 2. Run hourly headless scan on Binance (verified reachable in connectivity test)
-          coins = [c.strip().upper() for c in HALAL_COINS_LIST.split(",") if c.strip()]
+          # 2. Run hourly headless scan on Binance
+          raw_watchlist = load_watchlist_without_streamlit()
+          coins = [c.strip().upper() for c in raw_watchlist.split(",") if c.strip()]
           scan_out = run_watchlist_scan(
               coins_list=coins,
               exchange="Binance",
@@ -75,7 +86,6 @@ jobs:
               f"Actionable={act_cnt} | NewRowsLogged={log_cnt} | ScanTime={scan_out['elapsed']}s"
           )
 
-          # Fail loudly (red) if exchange feed was blocked or returned zero live coins
           if live_cnt == 0:
               print("ERROR: Exchange feed returned 0 live coins. Failing workflow.")
               sys.exit(1)
@@ -97,4 +107,3 @@ jobs:
           path: drive_exports/*.csv
           if-no-files-found: ignore
           retention-days: 90
-
