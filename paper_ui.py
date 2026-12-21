@@ -110,7 +110,6 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
         st.metric("چیک کیے گئے ٹریڈز", n)
         for e in errs:
             st.warning(e)
-
     raw = ps.load()
     df = raw.copy()
     for c in NUM:
@@ -184,8 +183,37 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
     render_audit(closed)
 
     st.markdown("#### 💾 Backup & Restore")
-    st.download_button("⬇ Backup CSV", raw.to_csv(index=False), "paper_trades.csv", key="pt_dl")
-    up = st.file_uploader("⬆ Restore backup", type="csv", key="pt_up")
-    if up is not None and st.button("Restore now", key="pt_restore"):
-        ps.save(pd.read_csv(up, dtype=str, keep_default_na=False))
-        st.success("فائل کامیابی سے بحال ہو گئی ہے، اب صفحہ ریفریش کریں۔")
+    b_c1, b_c2 = st.columns([1.4, 2.6])
+    with b_c1:
+        st.download_button("⬇ Backup CSV", raw.to_csv(index=False), "paper_trades.csv", key="pt_dl", use_container_width=True)
+    with b_c2:
+        st.warning("last backup reminder: download a backup before every code change")
+
+    up = st.file_uploader("⬆ Restore backup (Merge by id — does not overwrite)", type="csv", key="pt_up")
+    if up is not None:
+        try:
+            up_df = pd.read_csv(up, dtype=str, keep_default_na=False)
+            ok_v, v_msg, stats = ps.preview_merge_restore(up_df)
+            if not ok_v:
+                st.error(v_msg)
+            else:
+                st.info(
+                    f"**Merge Preview:** current rows: **{stats['current_rows']}** / "
+                    f"uploaded rows: **{stats['uploaded_rows']}** / "
+                    f"new rows added: **{stats['new_rows']}** / "
+                    f"duplicates skipped: **{stats['skipped_dups']}**"
+                )
+                confirm_merge = st.checkbox(
+                    "Confirm merge into paper_trades.csv (existing rows will NOT be overwritten)",
+                    value=False,
+                    key="pt_confirm_merge"
+                )
+                if st.button("✅ Confirm & Merge Restore", key="pt_restore", disabled=not confirm_merge):
+                    ok_m, m_msg = ps.apply_merge_restore(up_df)
+                    if ok_m:
+                        st.success(m_msg)
+                        st.rerun()
+                    else:
+                        st.error(m_msg)
+        except Exception as e:
+            st.error(f"CSV پڑھنے میں خرابی: {e}")
