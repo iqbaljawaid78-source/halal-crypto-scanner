@@ -3,10 +3,7 @@ import requests
 import pandas as pd
 import time
 import hmac
-import random
-from datetime import datetime, timezone
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from engine import get_active_symbols, evaluate_btc_guard, analyze_coin, MODEL_VERSION
+from engine import evaluate_btc_guard, analyze_coin
 from ui_layout import HALAL_COINS_LIST, apply_theme, render_ticker, render_kpis
 from helpers import fmt_price
 from signal_card import render_signal_view
@@ -19,6 +16,7 @@ from top_movers import render_top_movers_tab
 from momentum_guard import apply_momentum_safeguards
 from simple_view import render_simple_mode
 from mobile_view import render_mobile_mode
+from scan_runner import run_watchlist_scan, can_show_entries
 
 st.set_page_config(page_title="Shariah Quant Terminal", page_icon="◈", layout="wide")
 apply_theme()
@@ -121,7 +119,6 @@ with st.sidebar:
         st.success(f"🟢 {_storage_label}")
     else:
         st.warning(f"🟡 {_storage_label}")
-
 prev_btc_tier = ps.get_last_btc_tier()
 btc_safe, btc_tier, btc_status, btc_metrics, btc_1h_df = evaluate_btc_guard(exchange, previous_tier=prev_btc_tier)
 render_ticker(exchange, btc_status, target_t1_net, target_t2_net)
@@ -147,100 +144,41 @@ if ui_mode != "📱 Mobile":
     st.write("")
 
 def _can_show_entries(item_dict, override_active):
-    if btc_tier == "TIER3_CRASH":
-        return False
-    if btc_tier == "BULLISH" and btc_safe:
-        return True
-    if not override_active:
-        return False
-    if btc_tier == "TIER2_SEVERE":
-        return bool(item_dict.get("bearish_smart_ok"))
-    return True
-
-def _log_scan_batches(live_results, scan_id, override_used):
-    batch_items = []
-    actionable_list = [r for r in live_results if r["actionable"] and _can_show_entries(r, override_used)][:10]
-    for tp in actionable_list:
-        sig_source = "MOM" if tp.get("is_momentum") else "auto"
-        batch_items.append((tp, sig_source))
-
-    shadow_candidates = [r for r in live_results if int(r.get("score", 0)) >= 2 and not r.get("actionable")]
-    shadow_candidates.sort(key=lambda x: (int(x.get("score", 0)), float(x.get("pct", 0))), reverse=True)
-    for sh in shadow_candidates[:15]:
-        batch_items.append((sh, "shadow"))
-
-    if live_results:
-        ctrl_sample = random.sample(live_results, min(10, len(live_results)))
-        for ct in ctrl_sample:
-            batch_items.append((ct, "CTRL"))
-
-    ps.add_trades_batch(batch_items, capital, total_fee * 100, override_used=override_used, scan_id=scan_id)
-    return actionable_list
+    return can_show_entries(item_dict, btc_safe, btc_tier, override_active)
 
 def _execute_watchlist_scan(override_used=False):
-    t0 = time.time()
-    scan_id = f"{exchange}-{int(t0)}"
-    raw_list = list(dict.fromkeys([c.strip().upper() for c in coins_input.split(",") if c.strip()]))
-    active_map = get_active_symbols(exchange)
-    scan_list = [c for c in raw_list if c in active_map] if active_map else raw_list
+    raw_list = [c.strip().upper() for c in coins_input.split(",") if c.strip()]
+    with st.spinner(f"Scanning liquid Shariah pairs on {exchange}..."):
+        out = run_watchlist_scan(
+            coins_list=raw_list,
+            exchange=exchange,
+            total_fee=total_fee,
+            t1_net=target_t1_net,
+            t2_net=target_t2_net,
+            capital=capital,
+            override_used=override_used,
+            scan_source="app",
+            max_workers=16,
+            btc_eval=(btc_safe, btc_tier, btc_status, btc_metrics, btc_1h_df),
+        )
 
-    results = []
-    with st.spinner(f"Scanning {len(scan_list)} liquid Shariah pairs on {exchange}..."):
-        with ThreadPoolExecutor(max_workers=16) as ex:
-            futs = [
-                ex.submit(
-                    analyze_coin, c, exchange, btc_safe, total_fee,
-                    target_t1_net, target_t2_net, capital, active_map.get(c, 0), btc_tier
-                )
-                for c in scan_list
-            ]
-            for f in as_completed(futs):
-                res_item = f.result()
-                if res_item:
-                    res_item["scan_id"] = scan_id
-                    res_item["btc_tier"] = btc_tier
-                    if res_item.get('is_momentum'):
-                        res_item = apply_momentum_safeguards(res_item, total_fee * 100, df_15m=res_item.get('m15_df'), rsi_15m=res_item.get('rsi_15m'))
-                    results.append(res_item)
+    live_results = out["live_results"]
+    dead_list = out["dead_list"]
+    new_list = out["new_list"]
+    failed_list = out["failed_list"]
 
-    dead_list = [r for r in results if r.get('dead') and r.get('status_type') == 'dead']
-    new_list = [r for r in results if r.get('dead') and r.get('status_type') == 'new listing']
-    failed_list = [r for r in results if r.get('dead') and r.get('status_type') == 'failed']
-    live_results = [r for r in results if not r.get('dead')]
-
-    live_results.sort(key=lambda x: (x.get('is_momentum', False), x['score'], x['pct'], x['q_vol']), reverse=True)
     st.session_state.last_signals = live_results
     st.session_state.last_dead = dead_list
     st.session_state.last_new_listing = new_list
     st.session_state.last_failed = failed_list
-    st.session_state.last_scan_sec = round(time.time() - t0, 2)
-    st.session_state.last_scan_id = scan_id
+    st.session_state.last_scan_sec = out["elapsed"]
+    st.session_state.last_scan_id = out["scan_id"]
     st.session_state.last_scan_counts = {
         "scanned": len(live_results),
         "dead": len(dead_list),
         "new_listing": len(new_list),
         "failed": len(failed_list),
     }
-
-    act_logged = _log_scan_batches(live_results, scan_id, override_used) if live_results else []
-    ps.log_scan_summary({
-        "scan_id": scan_id,
-        "time": datetime.now(timezone.utc).isoformat(),
-        "exchange": exchange,
-        "model_version": MODEL_VERSION,
-        "scan_source": "app",
-        "btc_tier": btc_tier,
-        "btc_24h_change": btc_metrics.get("btc_24h_change", ""),
-        "btc_rsi_4h": btc_metrics.get("btc_rsi_4h", ""),
-        "btc_adx_4h": btc_metrics.get("btc_adx_4h", ""),
-        "btc_ema_state_1h": btc_metrics.get("btc_ema_state_1h", ""),
-        "btc_ema_state_4h": btc_metrics.get("btc_ema_state_4h", ""),
-        "scanned_count": len(live_results),
-        "dead_count": len(dead_list),
-        "new_listing_count": len(new_list),
-        "failed_count": len(failed_list),
-        "actionable_count": len(act_logged),
-    })
 
     if live_results and btc_1h_df is not None and len(btc_1h_df) >= 61:
         btc_closed = normalize_1h(btc_1h_df.iloc[:-1])
@@ -488,6 +426,3 @@ with tab_tracker:
                      use_container_width=True, hide_index=True)
     else:
         st.info("ابھی کوئی آٹو یا کنٹرول سگنل ریکارڈ نہیں ہوا۔")
-
-
-
