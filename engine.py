@@ -2,7 +2,7 @@ import requests
 import pandas as pd
 import numpy as np
 import time
-import streamlit as st
+from cache_shim import cache_data
 from helpers import safe_sl, rr_ok
 from market_health import dead_reason, normalize_1h
 
@@ -51,7 +51,7 @@ def _get_with_retry(url, params=None, timeout=5, retries=2):
             time.sleep(0.4 * (2 ** attempt))
     return None, last_err
 
-@st.cache_data(ttl=120)
+@cache_data(ttl=120)
 def get_active_symbols(exch):
     if exch == "Binance":
         u = "https://data-api." + "binance.vision" + "/api/v3/ticker/24hr"
@@ -80,19 +80,19 @@ def get_active_symbols(exch):
                 return {}
     return {}
 
-@st.cache_data(ttl=300)
+@cache_data(ttl=300)
 def _fetch_klines_5m_cache(s, interval, exch, limit):
     return _fetch_klines_raw(s, interval, exch, limit)
 
-@st.cache_data(ttl=600)
+@cache_data(ttl=600)
 def _fetch_klines_1h_cache(s, interval, exch, limit):
     return _fetch_klines_raw(s, interval, exch, limit)
 
-@st.cache_data(ttl=1800)
+@cache_data(ttl=1800)
 def _fetch_klines_4h_cache(s, interval, exch, limit):
     return _fetch_klines_raw(s, interval, exch, limit)
 
-@st.cache_data(ttl=21600)
+@cache_data(ttl=21600)
 def _fetch_klines_1d_cache(s, interval, exch, limit):
     return _fetch_klines_raw(s, interval, exch, limit)
 
@@ -245,7 +245,7 @@ def compute_btc_tier(metrics, previous_tier=None):
         return "BULLISH"
     return "TIER1_MILD"
 
-@st.cache_data(ttl=60)
+@cache_data(ttl=60)
 def fetch_btc_metrics(exch):
     df1, err1 = get_klines_with_reason("BTC", "1h", exch, 75)
     df4, err4 = get_klines_with_reason("BTC", "4h", exch, 60)
