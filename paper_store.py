@@ -1,10 +1,23 @@
 import os
+import json
 import time
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import pandas as pd
 from paper_engine import fetch_candles, evaluate
 from engine import MODEL_VERSION
+
+try:
+    import streamlit as st
+except Exception:
+    st = None
+
+try:
+    import gspread
+    from google.oauth2.service_account import Credentials
+except Exception:
+    gspread = None
+    Credentials = None
 
 FILE = "paper_trades.csv"
 COLS = [
@@ -21,15 +34,85 @@ COLS = [
 ]
 
 REQUIRED_RESTORE_COLS = {"id", "symbol", "exchange", "opened_at", "entry", "sl", "t1", "status"}
+SCOPES = [
+    "https://googleapis.com",
+    "https://googleapis.com",
+]
+
+_READ_CACHE = {"ts": 0.0, "df": None}
+READ_CACHE_TTL = 45.0
 
 def now_utc():
     return datetime.now(timezone.utc)
 
+def _clear_read_cache():
+    _READ_CACHE["ts"] = 0.0
+    _READ_CACHE["df"] = None
+
+def _col_letter(n):
+    res = ""
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        res = chr(65 + rem) + res
+    return res
+
+def _get_gsheet_creds():
+    url = os.environ.get("GSHEET_URL", "").strip()
+    raw_sa = os.environ.get("GCP_SERVICE_ACCOUNT", "").strip()
+
+    if (not url or not raw_sa) and st is not None:
+        try:
+            if not url and "GSHEET_URL" in st.secrets:
+                url = str(st.secrets["GSHEET_URL"]).strip()
+            if not raw_sa:
+                if "GCP_SERVICE_ACCOUNT" in st.secrets:
+                    val = st.secrets["GCP_SERVICE_ACCOUNT"]
+                    raw_sa = json.dumps(dict(val)) if not isinstance(val, str) else val.strip()
+                elif "gcp_service_account" in st.secrets:
+                    raw_sa = json.dumps(dict(st.secrets["gcp_service_account"]))
+        except Exception:
+            pass
+
+    if not url or not raw_sa or gspread is None or Credentials is None:
+        return None, None
+    try:
+        info = json.loads(raw_sa) if isinstance(raw_sa, str) else dict(raw_sa)
+        return url, info
+    except Exception:
+        return None, None
+
+def get_storage_status():
+    url, info = _get_gsheet_creds()
+    if url and info:
+        return True, "Storage: Google Sheets"
+    return False, "Storage: temporary local file (data is lost on restart)"
+
+def _gsheet_retry(fn, retries=3):
+    for attempt in range(retries + 1):
+        try:
+            return fn()
+        except Exception as e:
+            msg = str(e)
+            if any(code in msg for code in ("429", "500", "502", "503", "Quota")) and attempt < retries:
+                time.sleep(1.5 * (2 ** attempt))
+                continue
+            raise
+
+def _open_worksheet():
+    url, info = _get_gsheet_creds()
+    if not url or not info:
+        return None
+    creds = Credentials.from_service_account_info(info, scopes=SCOPES)
+    gc = gspread.authorize(creds)
+    sh = _gsheet_retry(lambda: gc.open_by_url(url))
+    return sh.sheet1
 def normalize_df(df):
     for c in COLS:
         if c not in df.columns:
             df[c] = ""
     df = df[COLS].copy()
+    for c in COLS:
+        df[c] = df[c].astype(str).replace({"nan": "", "None": "", "NaN": ""})
     df["source"] = df["source"].replace("", "legacy")
     df["model_version"] = df["model_version"].replace("", "v1-live-candle")
     df["override"] = df["override"].replace("", "OFF")
@@ -48,7 +131,25 @@ def normalize_df(df):
             df.at[i, "t2_verdict"] = r["time_verdict"]
     return df
 
-def load():
+def _ensure_headers(ws):
+    vals = _gsheet_retry(lambda: ws.get_all_values())
+    if not vals:
+        if ws.col_count < len(COLS):
+            _gsheet_retry(lambda: ws.add_cols(len(COLS) - ws.col_count))
+        _gsheet_retry(lambda: ws.update(range_name=f"A1:{_col_letter(len(COLS))}1", values=[COLS], value_input_option="RAW"))
+        return COLS, []
+
+    headers = [str(h).strip() for h in vals[0]]
+    missing = [c for c in COLS if c not in headers]
+    if missing:
+        new_headers = headers + missing
+        if ws.col_count < len(new_headers):
+            _gsheet_retry(lambda: ws.add_cols(len(new_headers) - ws.col_count))
+        _gsheet_retry(lambda: ws.update(range_name=f"A1:{_col_letter(len(new_headers))}1", values=[new_headers], value_input_option="RAW"))
+        headers = new_headers
+    return headers, vals[1:]
+
+def _load_local():
     if os.path.exists(FILE):
         try:
             df = pd.read_csv(FILE, dtype=str, keep_default_na=False)
@@ -57,10 +158,58 @@ def load():
             pass
     return pd.DataFrame(columns=COLS)
 
-def save(df):
+def _save_local(df):
     df = normalize_df(df)
     df.to_csv(FILE, index=False)
 
+def load(force_refresh=False):
+    is_gs, _ = get_storage_status()
+    if not is_gs:
+        return _load_local()
+
+    now_s = time.time()
+    if not force_refresh and _READ_CACHE["df"] is not None and (now_s - _READ_CACHE["ts"]) < READ_CACHE_TTL:
+        return _READ_CACHE["df"].copy()
+
+    ws = _open_worksheet()
+    headers, data_rows = _ensure_headers(ws)
+    if not data_rows:
+        empty_df = pd.DataFrame(columns=COLS)
+        _READ_CACHE["ts"] = now_s
+        _READ_CACHE["df"] = empty_df
+        return empty_df.copy()
+
+    padded = []
+    hlen = len(headers)
+    for r in data_rows:
+        row_strs = [str(x) for x in r]
+        if len(row_strs) < hlen:
+            row_strs += [""] * (hlen - len(row_strs))
+        elif len(row_strs) > hlen:
+            row_strs = row_strs[:hlen]
+        padded.append(row_strs)
+
+    raw_df = pd.DataFrame(padded, columns=headers)
+    norm = normalize_df(raw_df)
+    _READ_CACHE["ts"] = now_s
+    _READ_CACHE["df"] = norm
+    return norm.copy()
+
+def _append_rows_gsheet(new_df):
+    ws = _open_worksheet()
+    headers, data_rows = _ensure_headers(ws)
+    norm_new = normalize_df(new_df)
+    rows_to_append = []
+    for _, r in norm_new.iterrows():
+        rows_to_append.append([str(r.get(h, "")) for h in headers])
+
+    if not rows_to_append:
+        return
+    needed_rows = 1 + len(data_rows) + len(rows_to_append)
+    if ws.row_count < needed_rows:
+        _gsheet_retry(lambda: ws.add_rows(needed_rows - ws.row_count + 50))
+    _gsheet_retry(lambda: ws.append_rows(rows_to_append, value_input_option="RAW"))
+    _clear_read_cache()
 def preview_merge_restore(uploaded_df):
     if uploaded_df is None or uploaded_df.empty:
         return False, "اپ لوڈ کی گئی فائل خالی ہے۔", {}
@@ -72,7 +221,7 @@ def preview_merge_restore(uploaded_df):
     up_norm = up_norm[up_norm["id"].astype(str).str.strip() != ""].copy()
     up_norm = up_norm.drop_duplicates(subset=["id"], keep="first")
 
-    curr_df = load()
+    curr_df = load(force_refresh=True)
     existing_ids = set(curr_df["id"].astype(str).str.strip()) if not curr_df.empty else set()
 
     new_mask = ~up_norm["id"].astype(str).str.strip().isin(existing_ids)
@@ -95,13 +244,26 @@ def apply_merge_restore(uploaded_df):
     ok, msg, stats = preview_merge_restore(uploaded_df)
     if not ok:
         return False, msg
-    curr_df = load()
     new_df = stats["new_df"]
     if new_df.empty:
         return True, f"کوئی نئی قطار شامل نہیں ہوئی (تمام {stats['skipped_dups']} قطاریں پہلے سے موجود تھیں)۔"
-    merged = new_df if curr_df.empty else pd.concat([curr_df, new_df], ignore_index=True)
-    save(merged)
+
+    is_gs, _ = get_storage_status()
+    if is_gs:
+        _append_rows_gsheet(new_df)
+    else:
+        curr_df = _load_local()
+        merged = new_df if curr_df.empty else pd.concat([curr_df, new_df], ignore_index=True)
+        _save_local(merged)
     return True, f"کامیابی سے {stats['new_rows']} نئی قطاریں شامل ہو گئیں ({stats['skipped_dups']} ڈپلیکیٹس نظرانداز ہوئیں)۔"
+
+def import_local_csv_to_sheet():
+    if not os.path.exists(FILE):
+        return False, "مقامی paper_trades.csv فائل موجود نہیں ہے۔"
+    local_df = _load_local()
+    if local_df.empty:
+        return False, "مقامی paper_trades.csv فائل خالی ہے۔"
+    return apply_merge_restore(local_df)
 
 def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id=""):
     df = load()
@@ -150,13 +312,19 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id
         "candles_used": "0", "last_candle_time": "",
         "capital": str(capital), "fee_pct": str(fee_pct), "status": "OPEN",
     })
-    new = pd.DataFrame([row])
-    df = new if df.empty else pd.concat([df, new], ignore_index=True)
-    save(df)
+    new_df = pd.DataFrame([row])
+
+    is_gs, _ = get_storage_status()
+    if is_gs:
+        _append_rows_gsheet(new_df)
+    else:
+        merged = new_df if df.empty else pd.concat([df, new_df], ignore_index=True)
+        _save_local(merged)
     return True, "پریکٹس ٹریڈ شروع ہو گیا ہے۔"
 
 def refresh_open_trades(source_filter=None):
-    df = load()
+    is_gs, _ = get_storage_status()
+    df = load(force_refresh=True)
     done, errors = 0, []
     mask = (df["status"] == "OPEN") if not source_filter else ((df["status"] == "OPEN") & (df["source"] == source_filter))
     open_rows = df[mask]
@@ -186,6 +354,8 @@ def refresh_open_trades(source_filter=None):
 
     eval_now = now_utc()
     no_candle_syms = set()
+    updated_by_id = {}
+
     for i, r in open_rows.iterrows():
         pair = (r["symbol"], r["exchange"])
         if pair in fetch_errors:
@@ -197,11 +367,37 @@ def refresh_open_trades(source_filter=None):
             if res.get("candles_used", 0) == 0 and r["symbol"] not in no_candle_syms:
                 no_candle_syms.add(r["symbol"])
                 errors.append(f"{r['symbol']}: ابھی تک کوئی نئی کینڈل موصول نہیں ہوئی۔")
+            row_dict = r.to_dict()
             for k, v in res.items():
-                df.at[i, k] = str(v) if v != "" else ""
+                val_s = str(v) if v != "" else ""
+                df.at[i, k] = val_s
+                row_dict[k] = val_s
+            updated_by_id[str(r["id"]).strip()] = row_dict
             done += 1
         except Exception as e:
             errors.append(f"{r['symbol']}: {e}")
 
-    save(df)
+    if not updated_by_id:
+        return done, errors
+
+    if is_gs:
+        ws = _open_worksheet()
+        headers, sheet_rows = _ensure_headers(ws)
+        id_col_idx = headers.index("id")
+        end_col_let = _col_letter(len(headers))
+        batch_payload = []
+        for row_idx, s_row in enumerate(sheet_rows, start=2):
+            row_id = str(s_row[id_col_idx]).strip() if len(s_row) > id_col_idx else ""
+            if row_id in updated_by_id:
+                upd = updated_by_id[row_id]
+                batch_payload.append({
+                    "range": f"A{row_idx}:{end_col_let}{row_idx}",
+                    "values": [[str(upd.get(h, "")) for h in headers]]
+                })
+        if batch_payload:
+            _gsheet_retry(lambda: ws.batch_update(batch_payload, value_input_option="RAW"))
+        _clear_read_cache()
+    else:
+        _save_local(df)
+
     return done, errors
