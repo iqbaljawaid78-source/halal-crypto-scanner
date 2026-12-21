@@ -1,16 +1,16 @@
-name: Refresh Open Paper Trades
+name: Hourly Headless Scan & Trade Refresh
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 concurrency:
-  group: refresh-open-trades
+  group: hourly-scan-and-refresh
   cancel-in-progress: false
 
 jobs:
-  refresh:
+  scan-and-refresh:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -27,22 +27,74 @@ jobs:
       - name: Install minimal dependencies
         run: pip install -r requirements-actions.txt
 
-      - name: Refresh open trades and log stats
+      - name: Run open-trade refresh, hourly headless scan, and weekly archive
         env:
           GSHEET_URL: ${{ secrets.GSHEET_URL }}
           GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
         run: |
           python - << 'EOF'
+          import sys
           import time
+          from datetime import datetime, timezone
           import paper_store as ps
+          from scan_runner import run_watchlist_scan
+          from ui_layout import HALAL_COINS_LIST
+
           t0 = time.time()
           ok, status = ps.get_storage_status()
           print(f"Storage status: {status}")
           if not ok:
               raise RuntimeError("Google Sheets credentials missing in GitHub Secrets.")
+
+          # 1. Refresh existing open trades
           updated, errs = ps.refresh_open_trades()
-          elapsed = round(time.time() - t0, 2)
-          print(f"Open trades checked/updated: {updated} | Runtime: {elapsed}s")
+          print(f"Step 1 Refresh: {updated} open trades checked/updated.")
           for e in errs:
-              print(f"Note: {e}")
+              print(f"Refresh note: {e}")
+
+          # 2. Run hourly headless scan on Binance (verified reachable in connectivity test)
+          coins = [c.strip().upper() for c in HALAL_COINS_LIST.split(",") if c.strip()]
+          scan_out = run_watchlist_scan(
+              coins_list=coins,
+              exchange="Binance",
+              total_fee=0.002,
+              t1_net=0.014,
+              t2_net=0.02,
+              capital=100.0,
+              override_used=False,
+              scan_source="cron",
+              max_workers=10,
+          )
+
+          live_cnt = len(scan_out["live_results"])
+          act_cnt = len(scan_out["actionable_list"])
+          log_cnt = scan_out["logged_count"]
+          btc_t = scan_out["btc_tier"]
+          print(
+              f"Step 2 Scan: BTC_Tier={btc_t} | Live={live_cnt} | "
+              f"Actionable={act_cnt} | NewRowsLogged={log_cnt} | ScanTime={scan_out['elapsed']}s"
+          )
+
+          # Fail loudly (red) if exchange feed was blocked or returned zero live coins
+          if live_cnt == 0:
+              print("ERROR: Exchange feed returned 0 live coins. Failing workflow.")
+              sys.exit(1)
+
+          # 3. Run weekly archive & 6-week retention cleanup once daily (00:xx UTC)
+          if datetime.now(timezone.utc).hour == 0:
+              arch_cnt, arch_msg = ps.archive_old_closed_trades(keep_days=7, retain_shadow_ctrl_weeks=6)
+              print(f"Step 3 Archive: {arch_msg}")
+
+          total_elapsed = round(time.time() - t0, 2)
+          print(f"TOTAL RUNTIME: {total_elapsed}s")
           EOF
+
+      - name: Upload pruned shadow/CTRL CSV exports (if any)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pruned-shadow-ctrl-exports
+          path: drive_exports/*.csv
+          if-no-files-found: ignore
+          retention-days: 90
+
