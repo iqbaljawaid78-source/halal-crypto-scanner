@@ -4,6 +4,8 @@ import paper_store as ps
 from top_movers import fetch_24h_tickers, fetch_1h_health_and_rsi, _build_top_trade_sig
 import movers_enrich
 
+DISCLAIMER_TEXT = "سیکھنے اور پریکٹس کے لیے سادہ اسکرین۔ یہ سرمایہ کاری کا مشورہ نہیں اور کسی منافع کی ضمانت نہیں۔"
+
 def _exch_url(symbol, exchange_name):
     s = symbol.strip().upper()
     if exchange_name == "KuCoin":
@@ -46,16 +48,17 @@ def _compact_row(key_id, badge_plain, title_md, buy_p, sl_p, t1_p, t2_p, sig_obj
                     copy_lines.append(f"T2: {fmt_price(t2_p)}")
                 st.code("\n".join(copy_lines), language="text")
 
-def render_mobile_mode(signals, rs_results, halal_coins, exchange_name, btc_safe, btc_status, capital, fee_pct, t1_net, t2_net, override_btc=False):
+def render_mobile_mode(signals, rs_results, halal_coins, exchange_name, btc_bullish, btc_status, capital, fee_pct, t1_net, t2_net, override_btc=False):
+    st.caption(DISCLAIMER_TEXT)
     st.caption(f"📱 **Mobile Compact** | {btc_status} | کیپیٹل: `${capital:.0f}`")
 
     if not signals:
         st.info("اوپر **🔍 Scan** بٹن دبائیں۔")
+        st.caption(DISCLAIMER_TEXT)
         return
 
-    allow_entry = btc_safe or override_btc
+    allow_entry = btc_bullish or override_btc
 
-    # 1. مین سگنلز (3/5, 4/5 اور 5/5 جن کا والیوم اور R/R درست ہو)
     main_picks = [
         s for s in signals
         if int(s.get("score", 0)) >= 3
@@ -78,11 +81,9 @@ def render_mobile_mode(signals, rs_results, halal_coins, exchange_name, btc_safe
                 f"{disc} ({sc}/5)",
                 f"{disc} **{s['symbol']}** `{sc}/5` (Vol {s['vol_ratio']}x)",
                 s["entry"], s["sl"], s["tp1"], s["tp2"],
-                s, "main", capital, fee_pct, (not btc_safe), exchange_name,
+                s, "main", capital, fee_pct, (not btc_bullish), exchange_name,
                 locked=(not allow_entry)
             )
-
-    # 2. تصدیق شدہ Momentum (MOM / MOM2) اور Building Momentum (MOM-F, RSI >= 58)
     mom_conf = [s for s in signals if s.get("is_momentum")]
     if mom_conf:
         mom_conf.sort(key=lambda x: (
@@ -97,7 +98,7 @@ def render_mobile_mode(signals, rs_results, halal_coins, exchange_name, btc_safe
                 f"🟠 ⚡ Momentum (RSI {s.get('rsi_15m', '—')})",
                 f"🟠 ⚡ **{s['symbol']}** `RSI {s.get('rsi_15m', '—')}` · Vol `{s['vol_ratio']}x`",
                 s["entry"], s.get("mom2_sl", s["sl"]), s["mom_t1"], s.get("mom2_t1", s["mom_t1"]),
-                s, "MOM", capital, fee_pct, (not btc_safe), exchange_name,
+                s, "MOM", capital, fee_pct, (not btc_bullish), exchange_name,
                 locked=(not allow_entry)
             )
 
@@ -116,11 +117,10 @@ def render_mobile_mode(signals, rs_results, halal_coins, exchange_name, btc_safe
                 f"🟡 ⚡ Building Momentum (RSI {s.get('rsi_15m', '—')} - Unconfirmed)",
                 f"🟡 ⚡ **{s['symbol']}** `RSI {s.get('rsi_15m', '—')}` · Vol `{s['vol_ratio']}x`",
                 s["entry"], s["sl"], s["mom_t1"], s["mom_t1"],
-                s, "MOM-F", capital, fee_pct, (not btc_safe), exchange_name,
+                s, "MOM-F", capital, fee_pct, (not btc_bullish), exchange_name,
                 locked=(not allow_entry)
             )
 
-    # 3. BTC-Independent Strength (RS)
     sig_map = {s["symbol"]: s for s in signals}
     rs_picks = [r for r in (rs_results or []) if int(r.get("score", 0)) >= 3][:8]
     if rs_picks:
@@ -134,11 +134,10 @@ def render_mobile_mode(signals, rs_results, halal_coins, exchange_name, btc_safe
                     f"🟣 🧭 RS Strength ({r['score']}/5)",
                     f"🟣 🧭 **{sym}** `RS {r['score']}/5` · 24h `{r['ret24']:+.1f}%`",
                     ms["entry"], ms["sl"], ms["tp1"], ms["tp2"],
-                    ms, "RS", capital, fee_pct, (not btc_safe), exchange_name,
+                    ms, "RS", capital, fee_pct, (not btc_bullish), exchange_name,
                     locked=(not allow_entry)
                 )
 
-    # 4. Top Movers (واچ لسٹ کے ٹاپ گینرز)
     all_tickers, _, _ = fetch_24h_tickers(exchange_name)
     if all_tickers:
         btc_chg = float(all_tickers.get("BTC", {}).get("chg24", 0.0))
@@ -167,12 +166,14 @@ def render_mobile_mode(signals, rs_results, halal_coins, exchange_name, btc_safe
             if clean_movers:
                 st.markdown(f"**🚀 Top Movers ({len(clean_movers)})**")
                 for item in clean_movers:
-                    tsig = _build_top_trade_sig(item, exchange_name, fee_pct, t1_net, t2_net, (not btc_safe))
+                    tsig = _build_top_trade_sig(item, exchange_name, fee_pct, t1_net, t2_net, (not btc_bullish))
                     _compact_row(
                         f"top_{item['symbol']}",
                         f"🔴 🚀 Top Mover ({item['chg24']:+.1f}%)",
                         f"🔴 🚀 **{item['symbol']}** `{item['chg24']:+.1f}%` · RSI(1h) `{item.get('rsi_1h', '—')}`",
                         tsig["entry"], tsig["sl"], tsig["t1"], tsig["t2"],
-                        tsig, "TOP", capital, fee_pct, (not btc_safe), exchange_name,
+                        tsig, "TOP", capital, fee_pct, (not btc_bullish), exchange_name,
                         locked=False
                     )
+
+    st.caption(DISCLAIMER_TEXT)
