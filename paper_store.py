@@ -20,10 +20,11 @@ except Exception:
     Credentials = None
 
 FILE = "paper_trades.csv"
+SCANS_FILE = "scans_log.csv"
 COLS = [
     "id", "symbol", "exchange", "source", "model_version", "eval_version", "scan_id",
     "opened_at", "entry", "sl", "t1", "t2", "exit_target", "est_hours", "est_hours_alt",
-    "score_n", "score_pts", "tier", "btc_state", "override",
+    "score_n", "score_pts", "tier", "btc_state", "btc_tier", "override",
     "vol_ratio", "vol_ratio_1h", "vol_pct_1h",
     "passed_filters", "filter_reason", "flags", "rsi_15m", "adx_1h", "atr1h_pct",
     "candles_used", "last_candle_time",
@@ -31,6 +32,13 @@ COLS = [
     "pnl_pct", "pnl_usdt", "runup_pct", "drawdown_pct", "time_verdict",
     "t1_status", "t1_pnl_pct", "t1_pnl_usdt", "t1_hit_h", "t1_verdict",
     "t2_status", "t2_pnl_pct", "t2_pnl_usdt", "t2_hit_h", "t2_verdict"
+]
+
+SCAN_COLS = [
+    "scan_id", "time", "exchange", "model_version", "scan_source",
+    "btc_tier", "btc_24h_change", "btc_rsi_4h", "btc_adx_4h",
+    "btc_ema_state_1h", "btc_ema_state_4h",
+    "scanned_count", "dead_count", "new_listing_count", "failed_count", "actionable_count"
 ]
 
 REQUIRED_RESTORE_COLS = {"id", "symbol", "exchange", "opened_at", "entry", "sl", "t1", "status"}
@@ -41,6 +49,7 @@ SCOPES = [
 ]
 
 _READ_CACHE = {"ts": 0.0, "df": None}
+_SCAN_TIER_CACHE = {"ts": 0.0, "tier": None}
 READ_CACHE_TTL = 45.0
 
 def now_utc():
@@ -49,6 +58,10 @@ def now_utc():
 def _clear_read_cache():
     _READ_CACHE["ts"] = 0.0
     _READ_CACHE["df"] = None
+
+def _clear_scan_cache():
+    _SCAN_TIER_CACHE["ts"] = 0.0
+    _SCAN_TIER_CACHE["tier"] = None
 
 def _col_letter(n):
     res = ""
@@ -101,14 +114,28 @@ def _gsheet_retry(fn, retries=3):
                 continue
             raise
 
-def _open_worksheet():
+def _open_spreadsheet():
     url, info = _get_gsheet_creds()
     if not url or not info:
         return None
     creds = Credentials.from_service_account_info(info, scopes=SCOPES)
     gc = gspread.authorize(creds)
-    sh = _gsheet_retry(lambda: gc.open_by_url(url))
-    return sh.sheet1
+    return _gsheet_retry(lambda: gc.open_by_url(url))
+
+def _open_worksheet():
+    sh = _open_spreadsheet()
+    return sh.sheet1 if sh is not None else None
+
+def _open_scans_worksheet():
+    sh = _open_spreadsheet()
+    if sh is None:
+        return None
+    try:
+        return _gsheet_retry(lambda: sh.worksheet("scans"))
+    except Exception:
+        ws = _gsheet_retry(lambda: sh.add_worksheet(title="scans", rows=1000, cols=len(SCAN_COLS)))
+        _gsheet_retry(lambda: ws.update(range_name=f"A1:{_col_letter(len(SCAN_COLS))}1", values=[SCAN_COLS], value_input_option="RAW"))
+        return ws
 def normalize_df(df):
     for c in COLS:
         if c not in df.columns:
@@ -120,6 +147,7 @@ def normalize_df(df):
     df["model_version"] = df["model_version"].replace("", "v1-live-candle")
     df["override"] = df["override"].replace("", "OFF")
     df["btc_state"] = df["btc_state"].replace("", "UNKNOWN")
+    df["btc_tier"] = df["btc_tier"].replace("", "UNKNOWN")
     for i, r in df.iterrows():
         if r["t1_status"] == "" and r["status"] in ("TP", "SL", "EXPIRED", "BE"):
             df.at[i, "t1_status"] = r["status"]
@@ -134,16 +162,16 @@ def normalize_df(df):
             df.at[i, "t2_verdict"] = r["time_verdict"]
     return df
 
-def _ensure_headers(ws):
+def _ensure_headers(ws, expected_cols=COLS):
     vals = _gsheet_retry(lambda: ws.get_all_values())
     if not vals:
-        if ws.col_count < len(COLS):
-            _gsheet_retry(lambda: ws.add_cols(len(COLS) - ws.col_count))
-        _gsheet_retry(lambda: ws.update(range_name=f"A1:{_col_letter(len(COLS))}1", values=[COLS], value_input_option="RAW"))
-        return COLS, []
+        if ws.col_count < len(expected_cols):
+            _gsheet_retry(lambda: ws.add_cols(len(expected_cols) - ws.col_count))
+        _gsheet_retry(lambda: ws.update(range_name=f"A1:{_col_letter(len(expected_cols))}1", values=[expected_cols], value_input_option="RAW"))
+        return expected_cols, []
 
     headers = [str(h).strip() for h in vals[0]]
-    missing = [c for c in COLS if c not in headers]
+    missing = [c for c in expected_cols if c not in headers]
     if missing:
         new_headers = headers + missing
         if ws.col_count < len(new_headers):
@@ -175,7 +203,7 @@ def load(force_refresh=False):
         return _READ_CACHE["df"].copy()
 
     ws = _open_worksheet()
-    headers, data_rows = _ensure_headers(ws)
+    headers, data_rows = _ensure_headers(ws, COLS)
     if not data_rows:
         empty_df = pd.DataFrame(columns=COLS)
         _READ_CACHE["ts"] = now_s
@@ -198,9 +226,63 @@ def load(force_refresh=False):
     _READ_CACHE["df"] = norm
     return norm.copy()
 
+def get_last_btc_tier(force_refresh=False):
+    now_s = time.time()
+    if not force_refresh and _SCAN_TIER_CACHE["ts"] > 0 and (now_s - _SCAN_TIER_CACHE["ts"]) < READ_CACHE_TTL:
+        return _SCAN_TIER_CACHE["tier"]
+
+    is_gs, _ = get_storage_status()
+    last_tier = None
+    if is_gs:
+        try:
+            ws_s = _open_scans_worksheet()
+            headers, rows = _ensure_headers(ws_s, SCAN_COLS)
+            if rows and "btc_tier" in headers:
+                t_idx = headers.index("btc_tier")
+                for r in reversed(rows):
+                    if len(r) > t_idx and str(r[t_idx]).strip():
+                        last_tier = str(r[t_idx]).strip().upper()
+                        break
+        except Exception:
+            pass
+    else:
+        if os.path.exists(SCANS_FILE):
+            try:
+                sdf = pd.read_csv(SCANS_FILE, dtype=str, keep_default_na=False)
+                if not sdf.empty and "btc_tier" in sdf.columns:
+                    valid_t = [str(x).strip().upper() for x in sdf["btc_tier"] if str(x).strip()]
+                    if valid_t:
+                        last_tier = valid_t[-1]
+            except Exception:
+                pass
+
+    _SCAN_TIER_CACHE["ts"] = now_s
+    _SCAN_TIER_CACHE["tier"] = last_tier
+    return last_tier
+
+def log_scan_summary(scan_row):
+    row_dict = {c: str(scan_row.get(c, "")) for c in SCAN_COLS}
+    is_gs, _ = get_storage_status()
+    if is_gs:
+        ws_s = _open_scans_worksheet()
+        headers, data_rows = _ensure_headers(ws_s, SCAN_COLS)
+        vals = [[str(row_dict.get(h, "")) for h in headers]]
+        needed = 1 + len(data_rows) + 1
+        if ws_s.row_count < needed:
+            _gsheet_retry(lambda: ws_s.add_rows(needed - ws_s.row_count + 50))
+        _gsheet_retry(lambda: ws_s.append_rows(vals, value_input_option="RAW"))
+    else:
+        sdf = pd.read_csv(SCANS_FILE, dtype=str, keep_default_na=False) if os.path.exists(SCANS_FILE) else pd.DataFrame(columns=SCAN_COLS)
+        new_s = pd.DataFrame([row_dict])
+        sdf = new_s if sdf.empty else pd.concat([sdf, new_s], ignore_index=True)
+        sdf.to_csv(SCANS_FILE, index=False)
+
+    _SCAN_TIER_CACHE["ts"] = time.time()
+    _SCAN_TIER_CACHE["tier"] = str(row_dict.get("btc_tier", "")).strip().upper() or None
+
 def _append_rows_gsheet(new_df):
     ws = _open_worksheet()
-    headers, data_rows = _ensure_headers(ws)
+    headers, data_rows = _ensure_headers(ws, COLS)
     norm_new = normalize_df(new_df)
     rows_to_append = []
     for _, r in norm_new.iterrows():
@@ -268,33 +350,17 @@ def import_local_csv_to_sheet():
         return False, "مقامی paper_trades.csv فائل خالی ہے۔"
     return apply_merge_restore(local_df)
 
-def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id=""):
-    df = load()
-    if ((df["symbol"] == sig["symbol"]) & (df["status"] == "OPEN") & (df["source"] == source)).any():
-        return False, "اس کوائن کا پریکٹس ٹریڈ پہلے سے کھلا ہے۔"
-
-    recent = df[(df["symbol"] == sig["symbol"]) & (df["source"] == source)]
-    for _, r in recent.iterrows():
-        try:
-            if (now_utc() - datetime.fromisoformat(r["opened_at"])).total_seconds() < 14400:
-                return False, "Duplicate within 4h"
-        except Exception:
-            pass
-
-    ov_val = sig.get("override_tag")
-    if not ov_val:
-        ov_val = "ON" if override_used else "OFF"
-
+def _build_trade_row(sig, source, capital, fee_pct, override_used, scan_id, now_dt, row_id):
+    ov_val = sig.get("override_tag") or ("ON" if override_used else "OFF")
     final_scan_id = str(scan_id or sig.get("scan_id", ""))
-
     row = {c: "" for c in COLS}
     row.update({
-        "id": f"{sig['symbol']}-{source}-{int(time.time())}",
-        "symbol": str(sig["symbol"]), "exchange": str(sig["exchange"]),
-        "source": str(source), "model_version": str(sig.get("model_version", MODEL_VERSION)),
+        "id": row_id,
+        "symbol": str(sig["symbol"]).strip(), "exchange": str(sig["exchange"]),
+        "source": str(source).strip(), "model_version": str(sig.get("model_version", MODEL_VERSION)),
         "eval_version": "",
         "scan_id": final_scan_id,
-        "opened_at": now_utc().isoformat(),
+        "opened_at": now_dt.isoformat(),
         "entry": str(sig["entry"]), "sl": str(sig["sl"]),
         "t1": str(sig["t1"]), "t2": str(sig["t2"]),
         "exit_target": "BOTH", "est_hours": str(sig["est_hours"]),
@@ -302,6 +368,7 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id
         "score_n": str(sig["score_n"]), "score_pts": str(sig["score_pts"]),
         "tier": str(sig.get("tier", f"{sig['score_n']}/5")),
         "btc_state": str(sig.get("btc_state", "UNKNOWN")),
+        "btc_tier": str(sig.get("btc_tier", "UNKNOWN")),
         "override": str(ov_val),
         "vol_ratio": str(sig.get("vol_ratio", "")),
         "vol_ratio_1h": str(sig.get("vol_ratio_1h", "")),
@@ -315,6 +382,24 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id
         "candles_used": "0", "last_candle_time": "",
         "capital": str(capital), "fee_pct": str(fee_pct), "status": "OPEN",
     })
+    return row
+
+def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id=""):
+    df = load()
+    if ((df["symbol"] == sig["symbol"]) & (df["status"] == "OPEN") & (df["source"] == source)).any():
+        return False, "اس کوائن کا پریکٹس ٹریڈ پہلے سے کھلا ہے۔"
+
+    now_dt = now_utc()
+    recent = df[(df["symbol"] == sig["symbol"]) & (df["source"] == source)]
+    for _, r in recent.iterrows():
+        try:
+            if (now_dt - datetime.fromisoformat(r["opened_at"])).total_seconds() < 14400:
+                return False, "Duplicate within 4h"
+        except Exception:
+            pass
+
+    row_id = f"{sig['symbol']}-{source}-{int(time.time())}"
+    row = _build_trade_row(sig, source, capital, fee_pct, override_used, scan_id, now_dt, row_id)
     new_df = pd.DataFrame([row])
 
     is_gs, _ = get_storage_status()
@@ -324,6 +409,50 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id
         merged = new_df if df.empty else pd.concat([df, new_df], ignore_index=True)
         _save_local(merged)
     return True, "پریکٹس ٹریڈ شروع ہو گیا ہے۔"
+
+def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
+    if not items:
+        return 0
+    df = load()
+    now_dt = now_utc()
+    existing_open = set()
+    recent_pairs = set()
+
+    if not df.empty:
+        for _, r in df.iterrows():
+            sym = str(r.get("symbol", "")).strip()
+            src = str(r.get("source", "")).strip()
+            if str(r.get("status", "")).strip() == "OPEN":
+                existing_open.add((sym, src))
+            try:
+                if (now_dt - datetime.fromisoformat(str(r.get("opened_at", "")))).total_seconds() < 14400:
+                    recent_pairs.add((sym, src))
+            except Exception:
+                pass
+
+    new_rows = []
+    base_ts = int(time.time())
+    for idx, (sig, source) in enumerate(items):
+        sym = str(sig["symbol"]).strip()
+        src = str(source).strip()
+        if (sym, src) in existing_open or (sym, src) in recent_pairs:
+            continue
+        existing_open.add((sym, src))
+        recent_pairs.add((sym, src))
+        row_id = f"{sym}-{src}-{base_ts}-{idx}"
+        new_rows.append(_build_trade_row(sig, src, capital, fee_pct, override_used, scan_id, now_dt, row_id))
+
+    if not new_rows:
+        return 0
+
+    new_df = pd.DataFrame(new_rows)
+    is_gs, _ = get_storage_status()
+    if is_gs:
+        _append_rows_gsheet(new_df)
+    else:
+        merged = new_df if df.empty else pd.concat([df, new_df], ignore_index=True)
+        _save_local(merged)
+    return len(new_rows)
 
 def refresh_open_trades(source_filter=None):
     is_gs, _ = get_storage_status()
@@ -385,7 +514,7 @@ def refresh_open_trades(source_filter=None):
 
     if is_gs:
         ws = _open_worksheet()
-        headers, sheet_rows = _ensure_headers(ws)
+        headers, sheet_rows = _ensure_headers(ws, COLS)
         id_col_idx = headers.index("id")
         end_col_let = _col_letter(len(headers))
         batch_payload = []
@@ -404,77 +533,3 @@ def refresh_open_trades(source_filter=None):
         _save_local(df)
 
     return done, errors
-def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
-    if not items:
-        return 0
-    df = load()
-    now_dt = now_utc()
-    existing_open = set()
-    recent_pairs = set()
-
-    if not df.empty:
-        for _, r in df.iterrows():
-            sym = str(r.get("symbol", "")).strip()
-            src = str(r.get("source", "")).strip()
-            if str(r.get("status", "")).strip() == "OPEN":
-                existing_open.add((sym, src))
-            try:
-                if (now_dt - datetime.fromisoformat(str(r.get("opened_at", "")))).total_seconds() < 14400:
-                    recent_pairs.add((sym, src))
-            except Exception:
-                pass
-
-    new_rows = []
-    base_ts = int(time.time())
-    for idx, (sig, source) in enumerate(items):
-        sym = str(sig["symbol"]).strip()
-        src = str(source).strip()
-        if (sym, src) in existing_open or (sym, src) in recent_pairs:
-            continue
-        existing_open.add((sym, src))
-        recent_pairs.add((sym, src))
-
-        ov_val = sig.get("override_tag") or ("ON" if override_used else "OFF")
-        final_scan_id = str(scan_id or sig.get("scan_id", ""))
-
-        row = {c: "" for c in COLS}
-        row.update({
-            "id": f"{sym}-{src}-{base_ts}-{idx}",
-            "symbol": sym, "exchange": str(sig["exchange"]),
-            "source": src, "model_version": str(sig.get("model_version", MODEL_VERSION)),
-            "eval_version": "",
-            "scan_id": final_scan_id,
-            "opened_at": now_dt.isoformat(),
-            "entry": str(sig["entry"]), "sl": str(sig["sl"]),
-            "t1": str(sig["t1"]), "t2": str(sig["t2"]),
-            "exit_target": "BOTH", "est_hours": str(sig["est_hours"]),
-            "est_hours_alt": str(sig.get("est_hours_alt", sig["est_hours"])),
-            "score_n": str(sig["score_n"]), "score_pts": str(sig["score_pts"]),
-            "tier": str(sig.get("tier", f"{sig['score_n']}/5")),
-            "btc_state": str(sig.get("btc_state", "UNKNOWN")),
-            "override": str(ov_val),
-            "vol_ratio": str(sig.get("vol_ratio", "")),
-            "vol_ratio_1h": str(sig.get("vol_ratio_1h", "")),
-            "vol_pct_1h": str(sig.get("vol_pct_1h", "")),
-            "passed_filters": str(sig.get("passed_filters", "")),
-            "filter_reason": str(sig.get("filter_reason", "")),
-            "flags": str(sig.get("flags", "")),
-            "rsi_15m": str(sig.get("rsi_15m", "")),
-            "adx_1h": str(sig.get("adx_1h", "")),
-            "atr1h_pct": str(sig.get("atr1h_pct", "")),
-            "candles_used": "0", "last_candle_time": "",
-            "capital": str(capital), "fee_pct": str(fee_pct), "status": "OPEN",
-        })
-        new_rows.append(row)
-
-    if not new_rows:
-        return 0
-
-    new_df = pd.DataFrame(new_rows)
-    is_gs, _ = get_storage_status()
-    if is_gs:
-        _append_rows_gsheet(new_df)
-    else:
-        merged = new_df if df.empty else pd.concat([df, new_df], ignore_index=True)
-        _save_local(merged)
-    return len(new_rows)
