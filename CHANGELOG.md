@@ -1,3 +1,10 @@
+## Round 5 — Step C: Combined Hourly Headless Job, Weekly Archive & Retention
+* **Files Changed:** `.github/workflows/refresh_trades.yml`, `.github/workflows/test_exchange_feeds.yml` (new), `paper_store.py`, `paper_ui.py`, `CHANGELOG.md`
+* **Exact Implementation:**
+  * Verified from GitHub Actions servers (`test_exchange_feeds.yml`) that Binance (`data-api.binance.vision`), KuCoin, and MEXC all return valid `1h` candles (`HTTP 200`); selected `Binance` for the headless cron scanner.
+  * Consolidated scheduled automation into a single off-peak hourly workflow (`cron: "17 * * * *"`, `timeout-minutes: 10`, concurrency group `hourly-scan-and-refresh`) running open-trade refresh + headless `scan_source="cron"` scan + daily archive check (`< 2 min` total runtime to stay within GitHub's free monthly quota).
+  * Configured hard failure (`sys.exit(1)`) if the exchange feed returns `0` live coins so blocked feeds never log silent empty runs.
+  * Added weekly archive (`archive_YYYY_WW`) for closed trades older than 7 days, 6-week retention export (`drive_exports/*.csv` + GitHub Artifact upload) for older `shadow`/`CTRL` rows to keep the active sheet compact, and `📦 Include Archive Tabs` toggle in `paper_ui.py`.
 ## Round 5 — Step B: UI-Free `scan_runner.py` Refactor & Headless Cache Shim
 * **Files Changed:** `cache_shim.py` (new), `scan_runner.py` (new), `engine.py`, `app.py`, `CHANGELOG.md`
 * **Exact Implementation:**
