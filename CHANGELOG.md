@@ -1,3 +1,28 @@
+## Round 4 — Google Sheets Persistent Storage & Scheduled Background Refresh
+
+### 1. Google Sheets Backend (`paper_store.py`, `app.py`)
+* **Files Changed:** `paper_store.py`, `app.py`
+* **Exact Rules & Implementation:**
+  * Replaced full-file rewrites with incremental `append_rows(..., value_input_option="RAW")` for new trades and row-level `batch_update` matched strictly by `id` during `refresh_open_trades` so concurrent app sessions and background jobs never overwrite each other.
+  * Enforced `RAW` string writes and string reads across all 52 columns so prices and ISO timestamps remain exact strings; added automatic sheet row expansion (`add_rows`) and automatic header expansion (`_ensure_headers`).
+  * Added a 45-second in-memory read cache (`READ_CACHE_TTL = 45.0`) invalidated immediately after every write, plus exponential backoff retries (`_gsheet_retry`) for Google API quota/transient errors (`429`, `500`, `502`, `503`).
+  * Removed silent fallback to local CSV: added `get_storage_status()` displaying a permanent sidebar badge (`🟢 Storage: Google Sheets` or `🟡 Storage: temporary local file (data is lost on restart)`).
+  * Supported one-time local CSV import (`import_local_csv_to_sheet()`) and non-overwriting `id`-deduplicated merge-restore (`preview_merge_restore` / `apply_merge_restore`).
+
+### 2. Dependencies & Rollback Guide (`requirements.txt`, `requirements-actions.txt`)
+* **Files Changed:** `requirements.txt`, `requirements-actions.txt`
+* **Exact Versions Pinned (Python `3.14.11`):**
+  * Added `gspread==6.2.1` and `google-auth==2.41.1` to `requirements.txt`.
+  * Created minimal `requirements-actions.txt` (`pandas==3.1.2`, `numpy==2.5.5`, `requests==2.34.2`, `gspread==6.2.1`, `google-auth==2.41.1` — excluding `streamlit`) for fast headless GitHub Actions runs.
+
+### 3. Automated 30-Minute Background Refresh (`.github/workflows/refresh_trades.yml`)
+* **Files Added:** `.github/workflows/refresh_trades.yml`
+* **Exact Configuration:**
+  * Scheduled every 30 minutes (`cron: "*/30 * * * *"`) plus manual `workflow_dispatch`, using `pip` caching, concurrency group `refresh-open-trades` (`cancel-in-progress: false`), and `timeout-minutes: 10`.
+  * Logs storage status, count of open trades checked/updated, and total execution runtime in seconds.
+
+### 4. Phase 2 Design Documented (No Code Written Yet)
+* **Status:** Documented hourly headless scan workflow design (`cron: "0 * * * *"`) and operational risks (exchange `429` rate limits, Google Sheets 60 writes/min quota requiring single-batch `append_rows`, row growth management above `15,000` rows, and `~35s–65s` uncached scan runtime). Awaiting user approval before implementation.
 # CHANGELOG — Shariah Quant Terminal (`v3-20261219` / `eval_version: v3-be`)
 
 ## Round 3 Fixes & UI Streamlining
