@@ -1,0 +1,48 @@
+name: Refresh Open Paper Trades
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: refresh-open-trades
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: "requirements-actions.txt"
+
+      - name: Install minimal dependencies
+        run: pip install -r requirements-actions.txt
+
+      - name: Refresh open trades and log stats
+        env:
+          GSHEET_URL: ${{ secrets.GSHEET_URL }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          python - << 'EOF'
+          import time
+          import paper_store as ps
+          t0 = time.time()
+          ok, status = ps.get_storage_status()
+          print(f"Storage status: {status}")
+          if not ok:
+              raise RuntimeError("Google Sheets credentials missing in GitHub Secrets.")
+          updated, errs = ps.refresh_open_trades()
+          elapsed = round(time.time() - t0, 2)
+          print(f"Open trades checked/updated: {updated} | Runtime: {elapsed}s")
+          for e in errs:
+              print(f"Note: {e}")
+          EOF
