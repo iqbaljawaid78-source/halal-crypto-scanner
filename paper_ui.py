@@ -110,7 +110,8 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
         st.metric("چیک کیے گئے ٹریڈز", n)
         for e in errs:
             st.warning(e)
-    raw = ps.load()
+    inc_arch = st.checkbox("📦 Include Archive Tabs (پرانے ہفتہ وار آرکائیو ٹیبز بھی آڈٹ میں شامل کریں)", value=False, key="pt_inc_arch")
+    raw = ps.load_with_archives(include_archives=inc_arch)
     df = raw.copy()
     for c in NUM:
         df[c] = pd.to_numeric(df[c], errors="coerce")
