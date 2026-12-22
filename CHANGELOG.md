@@ -1,3 +1,11 @@
+## Round 6 Review Fixes — Exact `scan_id` Repair, Row-Skip Hard-Fail, Position Sizing Clarification & Sheet Growth Metrics
+* **Files Changed:** `paper_store.py`, `scan_runner.py`, `paper_ui.py`, `helpers.py`, `app.py`, `audit_view.py`, `.github/workflows/refresh_trades.yml`, `CHANGELOG.md`
+* **Exact Changes:**
+  * **Exact `scan_id` `btc_tier` Repair & Dry Run:** `preview_repair_unknown_btc_tiers()` and `repair_unknown_btc_tiers()` backfill ONLY rows whose exact `scan_id` exists in the `scans` tab; no inference from `btc_state` is performed, leaving unmatched rows as `UNKNOWN` in their own audit group.
+  * **Per-Row `ValueError` Handling & Hard-Fail:** `add_trades_batch()` catches `ValueError` per row, skips and counts invalid rows (`skipped_invalid`), continues processing valid rows in the batch, logs `SkippedInvalidRows`, and causes `.github/workflows/refresh_trades.yml` to exit non-zero (`sys.exit(1)`) when `skipped_invalid > 0`.
+  * **Position Sizing Clarification & Minimum Notional:** Confirmed `"max 3 open positions"` and `"3% open risk"` are computed strictly from manual user inputs in `st.session_state` (`ps_open_positions`, `ps_open_risk_pct`), never from practice trades. Sizes below `~$10` (noted as an approximation, not an exchange rule) display `"too small"` without rounding up.
+  * **What-If Equity Curve Caption:** Added `"assumes sequential trades; real drawdown can be larger because trades overlap."` to the audit What-If equity curve.
+  * **Sheet Row-Growth & Capacity Accounting:** Hourly cron scans append approximately **21 rows per scan** (~**500 rows/day**, ~**15,000 rows/month**), and Google Sheets' **10,000,000-cell limit** counts **all tabs** in the spreadsheet (`Sheet1`, `scans`, and all `archive_YYYY_WW` tabs combined).
 ## Round 6 — `btc_tier` Enforcement, Safe Two-Step Archive, Pro Position Sizing & Audit R-Multiples
 
 ### 1. Strict `btc_tier` Propagation & Historical Repair (`paper_store.py`, `scan_runner.py`, `paper_ui.py`)
