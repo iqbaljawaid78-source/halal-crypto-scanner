@@ -1,3 +1,33 @@
+## Round 6 — `btc_tier` Enforcement, Safe Two-Step Archive, Pro Position Sizing & Audit R-Multiples
+
+### 1. Strict `btc_tier` Propagation & Historical Repair (`paper_store.py`, `scan_runner.py`, `paper_ui.py`)
+* **Files Changed:** `paper_store.py`, `scan_runner.py`, `paper_ui.py`
+* **Exact Implementation:**
+  * Root-caused legacy `"UNKNOWN"` / blank `btc_tier` rows to early transitions prior to `engine.py` emitting `btc_tier`.
+  * Enforced strict validation in `_build_trade_row()` raising `ValueError` if a valid `btc_tier` (`BULLISH`, `TIER1_MILD`, `TIER2_SEVERE`, `TIER3_CRASH`) is missing; explicitly stamped `btc_tier` on all `actionable`, `shadow`, and `CTRL` items in `scan_runner.py`.
+  * Added `repair_unknown_btc_tiers()` triggered via `🩹 Repair UNKNOWN / Blank btc_tier Rows` in `paper_ui.py` to backfill historical rows from `scans` / `btc_state`.
+
+### 2. Non-Destructive Two-Step Weekly Archive (`paper_store.py`, `paper_ui.py`)
+* **Files Changed:** `paper_store.py`, `paper_ui.py`, `.github/workflows/refresh_trades.yml`
+* **Exact Implementation:**
+  * Removed all automatic row deletion and 90-day Actions artifact dependencies.
+  * Implemented three explicit user-controlled actions in `paper_ui.py`: (1) `preview_archive_dry_run(keep_days=7)` listing rows per `archive_YYYY_WW` tab, (2) `copy_closed_to_archive_tabs(keep_days=7)` copying closed trades (`>7d`) into `archive_YYYY_WW` tabs inside the same Google Spreadsheet, and (3) `remove_already_archived_from_main(keep_days=7)` requiring explicit checkbox confirmation after verifying rows exist in the archive tabs.
+
+### 3. Pro-Only Risk-Based Position Sizing Calculator (`helpers.py`, `app.py`)
+* **Files Changed:** `helpers.py`, `app.py`
+* **Exact Rules & Constraints:**
+  * Added `calc_position_size()` with default `0.5%` risk/trade (slider max `2.0%`), `3.0%` total open risk cap, max `3` open positions, `effective_stop = sl_pct + fee_pct + 0.10%` slippage, min notional (`$10`) + lot rounding, `TIER3_CRASH = $0.00`, and `TIER2_SEVERE = 0.5x`.
+  * Displayed exclusively in `🖥️ Pro Terminal` under the exact label `"Calculated size at your chosen risk"` (never in copyable text, Mobile, Lite Mode, or Top Movers). Account balance and risk settings live strictly in `st.session_state` (never written to Google Sheets, CSV, or logs); practice trade schema and fixed capital remain untouched.
+
+### 4. Computed Audit R-Multiples & What-If Equity Curve (`audit_view.py`)
+* **Files Changed:** `audit_view.py`
+* **Exact Implementation:**
+  * Computed on-the-fly (not stored): `T1 R = t1_pnl_pct / (sl_pct + fee_pct)` and `T2 R = t2_pnl_pct / (sl_pct + fee_pct)`.
+  * Added `Avg T1 R`, `Avg T2 R`, and `Max DD (T1/T2 R)` to overall summary, category breakdown, and `BTC Tier` breakdown (`Actionable`, `Shadow`, `CTRL` split), plus an optional What-If compounding equity curve at a user-selected risk %.
+
+### 5. Hard-Fail Cron Health Checks (`.github/workflows/refresh_trades.yml`)
+* **Files Changed:** `.github/workflows/refresh_trades.yml`, `CHANGELOG.md`
+* **Exact Implementation:** Workflow exits non-zero (`sys.exit(1)`) if storage is not Google Sheets, if `>20%` of scanned pairs fail (`live_cnt == 0` or `fail_rate > 20%`), or if open trades exist (`open_before > 0`) but `0` are updated.
 ## Round 5 — Step C: Combined Hourly Headless Job, Weekly Archive & Retention
 * **Files Changed:** `.github/workflows/refresh_trades.yml`, `.github/workflows/test_exchange_feeds.yml` (new), `paper_store.py`, `paper_ui.py`, `CHANGELOG.md`
 * **Exact Implementation:**
