@@ -219,20 +219,24 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
         except Exception as e:
             st.error(f"CSV پڑھنے میں خرابی: {e}")
     st.markdown("#### 🛠️ Maintenance & Weekly Archive (Two-Step Confirmed)")
-    m_c1, m_c2 = st.columns(2)
-    with m_c1:
-        if st.button("🩹 Repair UNKNOWN / Blank btc_tier Rows", key="pt_repair_tier", use_container_width=True):
+    r_c1, r_c2 = st.columns(2)
+    with r_c1:
+        if st.button("🔍 Dry Run: Preview btc_tier Repair", key="pt_repair_dry", use_container_width=True):
+            m_cnt, u_cnt = ps.preview_repair_unknown_btc_tiers()
+            st.info(f"**Dry Run:** `{m_cnt}` rows match an exact `scan_id` in `scans` and will be updated; `{u_cnt}` unmatched rows will remain `UNKNOWN`.")
+    with r_c2:
+        if st.button("🩹 Apply Exact scan_id Repair", key="pt_repair_tier", use_container_width=True):
             _, r_msg = ps.repair_unknown_btc_tiers()
             st.success(r_msg)
             st.rerun()
-    with m_c2:
-        if st.button("🔍 Archive Dry Run (Preview >7d Closed)", key="pt_arch_dry", use_container_width=True):
-            tot_a, by_w = ps.preview_archive_dry_run(keep_days=7)
-            if tot_a == 0:
-                st.info("Dry Run: 7 دن سے پرانی کوئی بند ٹریڈ موجود نہیں۔")
-            else:
-                details = ", ".join([f"{k}: {v} rows" for k, v in by_w.items()])
-                st.info(f"**Dry Run Preview:** {tot_a} بند قطاریں ان ٹیبز میں منتقل ہوں گی: `{details}` (ابھی کچھ منتقل یا حذف نہیں ہوا)۔")
+
+    if st.button("🔍 Archive Dry Run (Preview >7d Closed)", key="pt_arch_dry", use_container_width=True):
+        tot_a, by_w = ps.preview_archive_dry_run(keep_days=7)
+        if tot_a == 0:
+            st.info("Dry Run: 7 دن سے پرانی کوئی بند ٹریڈ موجود نہیں۔")
+        else:
+            details = ", ".join([f"{k}: {v} rows" for k, v in by_w.items()])
+            st.info(f"**Dry Run Preview:** {tot_a} بند قطاریں ان ٹیبز میں منتقل ہوں گی: `{details}` (ابھی کچھ منتقل یا حذف نہیں ہوا)۔")
 
     a_c1, a_c2 = st.columns(2)
     with a_c1:
