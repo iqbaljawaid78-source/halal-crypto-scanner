@@ -87,7 +87,116 @@ jobs:
           attempted_cnt = live_cnt + failed_cnt
           fail_rate = (failed_cnt / attempted_cnt * 100.0) if attempted_cnt > 0 else 100.0
           act_cnt = len(scan_out["actionable_list"])
+name: Hourly Headless Scan & Trade Refresh
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: hourly-scan-and-refresh
+  cancel-in-progress: false
+
+jobs:
+  scan-and-refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: "requirements-actions.txt"
+
+      - name: Install minimal dependencies
+        run: pip install -r requirements-actions.txt
+
+      - name: Run open-trade refresh and hourly headless scan
+        env:
+          GSHEET_URL: ${{ secrets.GSHEET_URL }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          python - << 'EOF'
+          import ast
+          import sys
+          import time
+          import paper_store as ps
+          from scan_runner import run_watchlist_scan
+
+          def load_watchlist_without_streamlit():
+              with open("ui_layout.py", "r", encoding="utf-8") as f:
+                  tree = ast.parse(f.read(), filename="ui_layout.py")
+              for node in tree.body:
+                  if isinstance(node, ast.Assign):
+                      for target in node.targets:
+                          if isinstance(target, ast.Name) and target.id == "HALAL_COINS_LIST":
+                              return ast.literal_eval(node.value)
+              raise RuntimeError("HALAL_COINS_LIST not found in ui_layout.py")
+
+          t0 = time.time()
+          ok, status = ps.get_storage_status()
+          print(f"Storage status: {status}")
+          if not ok:
+              print("ERROR: Storage is not Google Sheets. Failing workflow.")
+              sys.exit(1)
+
+          df_before = ps.load(force_refresh=True)
+          open_before = int((df_before["status"] == "OPEN").sum()) if not df_before.empty else 0
+          updated, errs = ps.refresh_open_trades()
+          print(f"Step 1 Refresh: {updated}/{open_before} open trades checked/updated.")
+          for e in errs:
+              print(f"Refresh note: {e}")
+          if open_before > 0 and updated == 0:
+              print("ERROR: Open trades exist but 0 were updated. Failing workflow.")
+              sys.exit(1)
+
+          raw_watchlist = load_watchlist_without_streamlit()
+          coins = [c.strip().upper() for c in raw_watchlist.split(",") if c.strip()]
+          scan_out = run_watchlist_scan(
+              coins_list=coins,
+              exchange="Binance",
+              total_fee=0.002,
+              t1_net=0.014,
+              t2_net=0.02,
+              capital=100.0,
+              override_used=False,
+              scan_source="cron",
+              max_workers=10,
+          )
+
+          live_cnt = len(scan_out["live_results"])
+          failed_cnt = len(scan_out["failed_list"])
+          attempted_cnt = live_cnt + failed_cnt
+          fail_rate = (failed_cnt / attempted_cnt * 100.0) if attempted_cnt > 0 else 100.0
+          act_cnt = len(scan_out["actionable_list"])
           log_cnt = scan_out["logged_count"]
+          skipped_cnt = scan_out.get("skipped_invalid", 0)
+          btc_t = scan_out["btc_tier"]
+          sid = scan_out["scan_id"]
+
+          print(
+              f"Step 2 Scan: scan_id={sid} | scan_source=cron | BTC_Tier={btc_t} | "
+              f"Live={live_cnt} | Failed={failed_cnt} ({fail_rate:.1f}%) | "
+              f"Actionable={act_cnt} | NewRowsLogged={log_cnt} | SkippedInvalidRows={skipped_cnt} | ScanTime={scan_out['elapsed']}s"
+          )
+
+          if skipped_cnt > 0:
+              print(f"ERROR: {skipped_cnt} invalid trade rows were skipped due to missing btc_tier. Failing workflow.")
+              sys.exit(1)
+
+          if live_cnt == 0 or fail_rate > 20.0:
+              print(f"ERROR: Feed failure rate too high ({fail_rate:.1f}% failed, live={live_cnt}). Failing workflow.")
+              sys.exit(1)
+
+          total_elapsed = round(time.time() - t0, 2)
+          print(f"TOTAL RUNTIME: {total_elapsed}s")
+          EOF
+
           btc_t = scan_out["btc_tier"]
           sid = scan_out["scan_id"]
 
