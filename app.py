@@ -175,6 +175,28 @@ def _format_pro_sizing_line(item_dict):
         max_positions=3,
         min_notional=10.0,
     )
+    if sz.get("too_small"):
+        return f"📐 **Calculated size at your chosen risk:** `{sz['note']}`"
+    if sz["usdt"] <= 0:
+        return f"📐 **Calculated size at your chosen risk:** `$0.00` ({sz['note']})"
+    return (
+        f"📐 **Calculated size at your chosen risk:** `${sz['usdt']:.2f}` "
+        f"(`{sz['qty']}` units · Max Loss: `${sz['max_loss']:.2f}` · {sz['note']})"
+    )
+
+    sz = calc_position_size(
+        account_balance=st.session_state.ps_account_balance,
+        risk_pct=st.session_state.ps_risk_pct,
+        sl_pct=float(item_dict.get("sl_pct", 0.0)),
+        fee_pct=total_fee * 100,
+        entry_price=float(item_dict.get("entry", 0.0)),
+        btc_tier=btc_tier,
+        open_positions_count=st.session_state.ps_open_positions,
+        open_risk_pct=st.session_state.ps_open_risk_pct,
+        max_total_risk_pct=3.0,
+        max_positions=3,
+        min_notional=10.0,
+    )
     if sz["usdt"] <= 0:
         return f"📐 **Calculated size at your chosen risk:** `$0.00` ({sz['note']})"
     return (
