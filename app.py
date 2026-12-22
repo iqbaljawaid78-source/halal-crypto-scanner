@@ -5,7 +5,7 @@ import time
 import hmac
 from engine import evaluate_btc_guard, analyze_coin
 from ui_layout import HALAL_COINS_LIST, apply_theme, render_ticker, render_kpis
-from helpers import fmt_price
+from helpers import fmt_price, calc_position_size
 from signal_card import render_signal_view
 from paper_ui import render_paper_tab
 import paper_store as ps
@@ -35,6 +35,14 @@ if "last_scan_id" not in st.session_state:
     st.session_state.last_scan_id = ""
 if "last_scan_counts" not in st.session_state:
     st.session_state.last_scan_counts = {"scanned": 0, "dead": 0, "new_listing": 0, "failed": 0}
+if "ps_account_balance" not in st.session_state:
+    st.session_state.ps_account_balance = 1000.0
+if "ps_risk_pct" not in st.session_state:
+    st.session_state.ps_risk_pct = 0.5
+if "ps_open_positions" not in st.session_state:
+    st.session_state.ps_open_positions = 0
+if "ps_open_risk_pct" not in st.session_state:
+    st.session_state.ps_open_risk_pct = 0.0
 
 def _verify_credentials(u_in, p_in):
     try:
@@ -108,7 +116,14 @@ with st.sidebar:
     target_t2_net = st.slider("Target 2 Net Profit (%)", 1.0, 6.0, 2.0, 0.2) / 100
     target_t1_net = target_t2_net * 0.70
     st.caption(f"T1: +{target_t1_net*100:.2f}%  |  T2: +{target_t2_net*100:.2f}%")
-    capital = st.number_input("Position Capital (USDT)", min_value=10.0, max_value=100000.0, value=100.0, step=10.0)
+    capital = st.number_input("Practice Log Capital (USDT)", min_value=10.0, max_value=100000.0, value=100.0, step=10.0)
+    st.divider()
+    st.caption("📐 Pro Risk Sizing (Session Only)")
+    st.number_input("Account Balance (USDT)", min_value=50.0, max_value=1000000.0, step=50.0, key="ps_account_balance")
+    st.slider("Risk per Trade (%)", min_value=0.1, max_value=2.0, step=0.1, key="ps_risk_pct")
+    ps_c1, ps_c2 = st.columns(2)
+    ps_c1.number_input("Open Pos (Max 3)", min_value=0, max_value=3, step=1, key="ps_open_positions")
+    ps_c2.number_input("Open Risk % (Cap 3%)", min_value=0.0, max_value=3.0, step=0.1, key="ps_open_risk_pct")
     st.divider()
     ntfy_topic = st.text_input("ntfy Alert Channel", placeholder="Enter topic name")
     auto_scan = st.checkbox("Auto-Scan (15m Cycle)", value=False)
@@ -145,6 +160,27 @@ if ui_mode != "📱 Mobile":
 
 def _can_show_entries(item_dict, override_active):
     return can_show_entries(item_dict, btc_safe, btc_tier, override_active)
+
+def _format_pro_sizing_line(item_dict):
+    sz = calc_position_size(
+        account_balance=st.session_state.ps_account_balance,
+        risk_pct=st.session_state.ps_risk_pct,
+        sl_pct=float(item_dict.get("sl_pct", 0.0)),
+        fee_pct=total_fee * 100,
+        entry_price=float(item_dict.get("entry", 0.0)),
+        btc_tier=btc_tier,
+        open_positions_count=st.session_state.ps_open_positions,
+        open_risk_pct=st.session_state.ps_open_risk_pct,
+        max_total_risk_pct=3.0,
+        max_positions=3,
+        min_notional=10.0,
+    )
+    if sz["usdt"] <= 0:
+        return f"📐 **Calculated size at your chosen risk:** `$0.00` ({sz['note']})"
+    return (
+        f"📐 **Calculated size at your chosen risk:** `${sz['usdt']:.2f}` "
+        f"(`{sz['qty']}` units · Max Loss: `${sz['max_loss']:.2f}` · {sz['note']})"
+    )
 
 def _execute_watchlist_scan(override_used=False):
     raw_list = [c.strip().upper() for c in coins_input.split(",") if c.strip()]
@@ -189,7 +225,7 @@ override_btc = False
 if btc_tier == "TIER3_CRASH":
     st.error("🔴 TIER 3 CRASH / LOCKED: شدید گراوٹ یا فیڈ بند ہونے کی وجہ سے تمام انٹریز مکمل بند ہیں (Override دستیاب نہیں)۔")
 elif btc_tier == "TIER2_SEVERE":
-    st.error("🟠 TIER 2 SEVERE BEARISH: مارکیٹ میں شدید مندی جاری ہے۔ Suggested capital: 50% in Tier 2 Bearish.")
+    st.error("🟠 TIER 2 SEVERE BEARISH: مارکیٹ میں شدید مندی جاری ہے۔ Capital allocation: 50% (0.5x) in Tier 2 Bearish.")
     ov1 = st.checkbox("1) Override Tier 2 Bearish Guard (صرف مضبوط bearish_smart_ok کوائنز دکھائیں)", key="global_override_btc_t2_1")
     ov2 = st.checkbox("2) Confirm severe bearish risk (میں شدید مندی کے خطرے کی تصدیق کرتا ہوں)", key="global_override_btc_t2_2")
     override_btc = bool(ov1 and ov2)
@@ -259,6 +295,7 @@ with tab_market:
                         m2.metric("Stop-Loss (SL)", clean_cell(fmt_price(s_res['sl'])), f"-{s_res['sl_pct']:.2f}%", delta_color="inverse")
                         m3.metric("Target 1 (T1)", clean_cell(fmt_price(s_res['tp1'])), f"price +{s_res['tp1_pct']:.2f}% | net +{s_res['tp1_net']:.2f}%")
                         m4.metric("Target 2 (T2)", clean_cell(fmt_price(s_res['tp2'])), f"price +{s_res['tp2_pct']:.2f}% | net +{s_res['tp2_net']:.2f}%")
+                        st.caption(_format_pro_sizing_line(s_res))
                     else:
                         st.warning(f"🔒 Entries Locked ({btc_tier})")
                     st.caption(f"Est. Time: ~{s_res['est_h']}h (Alt: ~{s_res['est_hours_alt']}h)  |  Protocol: {clean_cell(s_res.get('note'))}")
@@ -325,6 +362,7 @@ with tab_market:
                         c_b.metric("SL Trigger", clean_cell(fmt_price(tp['sl'])), f"-{tp['sl_pct']:.2f}%", delta_color="inverse")
                         c_c.metric("TP1 (T1)", clean_cell(fmt_price(tp['tp1'])), f"price +{tp['tp1_pct']:.2f}% | net +{tp['tp1_net']:.2f}%")
                         c_d.metric("TP2 (T2)", clean_cell(fmt_price(tp['tp2'])), f"price +{tp['tp2_pct']:.2f}% | net +{tp['tp2_net']:.2f}%")
+                        st.caption(_format_pro_sizing_line(tp))
                         st.caption(f"Est. Time: ~{tp['est_h']}h (Alt: ~{tp['est_hours_alt']}h)  |  {clean_cell(tp.get('note'))}")
 
             if auto_scan and run_clicked:
