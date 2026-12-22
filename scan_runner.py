@@ -42,12 +42,12 @@ def _log_scan_batches(live_results, scan_id, exchange, btc_safe, btc_tier, capit
                 ct["btc_tier"] = btc_tier
                 batch_items.append((ct, "CTRL"))
 
-    logged_count = 0
+    logged_count, skipped_invalid = 0, 0
     if batch_items:
-        logged_count = ps.add_trades_batch(
+        logged_count, skipped_invalid = ps.add_trades_batch(
             batch_items, capital, fee_pct, override_used=override_used, scan_id=scan_id
         )
-    return actionable_list, logged_count
+    return actionable_list, logged_count, skipped_invalid
 
 def run_watchlist_scan(
     coins_list,
@@ -118,7 +118,7 @@ def run_watchlist_scan(
         reverse=True,
     )
 
-    act_list, logged_count = _log_scan_batches(
+    act_list, logged_count, skipped_invalid = _log_scan_batches(
         live_results,
         scan_id=scan_id,
         exchange=exchange,
@@ -164,4 +164,5 @@ def run_watchlist_scan(
         "failed_list": failed_list,
         "actionable_list": act_list,
         "logged_count": logged_count,
+        "skipped_invalid": skipped_invalid,
     }
