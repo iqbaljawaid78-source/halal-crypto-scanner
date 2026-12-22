@@ -137,6 +137,7 @@ def _open_scans_worksheet():
         ws = _gsheet_retry(lambda: sh.add_worksheet(title="scans", rows=1000, cols=len(SCAN_COLS)))
         _gsheet_retry(lambda: ws.update(range_name=f"A1:{_col_letter(len(SCAN_COLS))}1", values=[SCAN_COLS], value_input_option="RAW"))
         return ws
+
 def normalize_df(df):
     for c in COLS:
         if c not in df.columns:
@@ -298,6 +299,7 @@ def _append_rows_gsheet(new_df):
         _gsheet_retry(lambda: ws.add_rows(needed_rows - ws.row_count + 50))
     _gsheet_retry(lambda: ws.append_rows(rows_to_append, value_input_option="RAW"))
     _clear_read_cache()
+
 def preview_merge_restore(uploaded_df):
     if uploaded_df is None or uploaded_df.empty:
         return False, "اپ لوڈ کی گئی فائل خالی ہے۔", {}
@@ -345,11 +347,7 @@ def apply_merge_restore(uploaded_df):
         _save_local(merged)
     return True, f"کامیابی سے {stats['new_rows']} نئی قطاریں شامل ہو گئیں ({stats['skipped_dups']} ڈپلیکیٹس نظرانداز ہوئیں)۔"
 
-def repair_unknown_btc_tiers():
-    df = load(force_refresh=True)
-    if df.empty:
-        return 0, "No trades found."
-
+def _find_repairable_btc_tiers(df):
     sdf = load_scans()
     scan_tier_map = {}
     if not sdf.empty and "scan_id" in sdf.columns and "btc_tier" in sdf.columns:
@@ -359,23 +357,42 @@ def repair_unknown_btc_tiers():
             if sid and st_val in VALID_BTC_TIERS:
                 scan_tier_map[sid] = st_val
 
-    updated_by_id = {}
+    matches = {}
+    unmatched_count = 0
     for i, r in df.iterrows():
         cur_t = str(r.get("btc_tier", "")).strip().upper()
         if cur_t in VALID_BTC_TIERS:
             continue
         sid = str(r.get("scan_id", "")).strip()
         resolved = scan_tier_map.get(sid)
-        if not resolved:
-            b_state = str(r.get("btc_state", "")).strip().upper()
-            resolved = "BULLISH" if b_state == "BULLISH" else "TIER1_MILD"
-        row_dict = r.to_dict()
+        if resolved:
+            matches[i] = resolved
+        else:
+            unmatched_count += 1
+    return matches, unmatched_count
+
+def preview_repair_unknown_btc_tiers():
+    df = load(force_refresh=True)
+    if df.empty:
+        return 0, 0
+    matches, unmatched = _find_repairable_btc_tiers(df)
+    return len(matches), unmatched
+
+def repair_unknown_btc_tiers():
+    df = load(force_refresh=True)
+    if df.empty:
+        return 0, "No trades found."
+
+    matches, unmatched = _find_repairable_btc_tiers(df)
+    if not matches:
+        return 0, f"0 rows matched in scans tab ({unmatched} rows remain UNKNOWN)."
+
+    updated_by_id = {}
+    for i, resolved in matches.items():
+        row_dict = df.loc[i].to_dict()
         row_dict["btc_tier"] = resolved
         df.at[i, "btc_tier"] = resolved
-        updated_by_id[str(r["id"]).strip()] = row_dict
-
-    if not updated_by_id:
-        return 0, "All trades already have valid btc_tier values."
+        updated_by_id[str(row_dict["id"]).strip()] = row_dict
 
     is_gs, _ = get_storage_status()
     if is_gs:
@@ -398,15 +415,12 @@ def repair_unknown_btc_tiers():
     else:
         _save_local(df)
 
-    return len(updated_by_id), f"Repaired btc_tier on {len(updated_by_id)} historical rows."
+    return len(updated_by_id), f"Repaired {len(updated_by_id)} rows via exact scan_id ({unmatched} rows kept as UNKNOWN)."
+
 def _build_trade_row(sig, source, capital, fee_pct, override_used, scan_id, now_dt, row_id):
     raw_tier = str(sig.get("btc_tier", "")).strip().upper()
     if raw_tier not in VALID_BTC_TIERS:
-        b_state = str(sig.get("btc_state", "")).strip().upper()
-        if b_state == "BULLISH":
-            raw_tier = "BULLISH"
-        else:
-            raise ValueError(f"Missing valid btc_tier on signal for {sig.get('symbol')} (got '{raw_tier}')")
+        raise ValueError(f"Missing valid btc_tier on signal for {sig.get('symbol')} (got '{raw_tier}')")
 
     ov_val = sig.get("override_tag") or ("ON" if override_used else "OFF")
     final_scan_id = str(scan_id or sig.get("scan_id", ""))
@@ -469,7 +483,7 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id
 
 def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
     if not items:
-        return 0
+        return 0, 0
     df = load()
     now_dt = now_utc()
     existing_open = set()
@@ -488,19 +502,26 @@ def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
                 pass
 
     new_rows = []
+    skipped_invalid = 0
     base_ts = int(time.time())
     for idx, (sig, source) in enumerate(items):
-        sym = str(sig["symbol"]).strip()
+        sym = str(sig.get("symbol", "")).strip()
         src = str(source).strip()
         if (sym, src) in existing_open or (sym, src) in recent_pairs:
             continue
+        row_id = f"{sym}-{src}-{base_ts}-{idx}"
+        try:
+            built = _build_trade_row(sig, src, capital, fee_pct, override_used, scan_id, now_dt, row_id)
+        except ValueError as ve:
+            skipped_invalid += 1
+            print(f"Skipping invalid trade row ({sym}/{src}): {ve}")
+            continue
         existing_open.add((sym, src))
         recent_pairs.add((sym, src))
-        row_id = f"{sym}-{src}-{base_ts}-{idx}"
-        new_rows.append(_build_trade_row(sig, src, capital, fee_pct, override_used, scan_id, now_dt, row_id))
+        new_rows.append(built)
 
     if not new_rows:
-        return 0
+        return 0, skipped_invalid
 
     new_df = pd.DataFrame(new_rows)
     is_gs, _ = get_storage_status()
@@ -509,7 +530,8 @@ def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
     else:
         merged = new_df if df.empty else pd.concat([df, new_df], ignore_index=True)
         _save_local(merged)
-    return len(new_rows)
+    return len(new_rows), skipped_invalid
+
 def refresh_open_trades(source_filter=None):
     is_gs, _ = get_storage_status()
     df = load(force_refresh=True)
@@ -726,3 +748,4 @@ def remove_already_archived_from_main(keep_days=7):
 
     _clear_read_cache()
     return True, f"تصدیق شدہ {len(del_indices)} آرکائیو قطاریں مرکزی شیٹ سے ہٹا دی گئیں۔"
+
