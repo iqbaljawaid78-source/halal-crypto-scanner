@@ -289,7 +289,8 @@ def render_audit(closed_df):
             st.line_chart(curve_df, color=["#2e7d32", "#1565c0"], height=260)
             st.caption(
                 f"Starting `$1,000.00` at `{whatif_risk:.1f}%` risk/trade over `{len(w_df)}` closed trades ➔ "
-                f"**End T1:** `${eq_t1[-1]:,.2f}` | **End T2:** `${eq_t2[-1]:,.2f}`"
+                f"**End T1:** `${eq_t1[-1]:,.2f}` | **End T2:** `${eq_t2[-1]:,.2f}` — "
+                f"assumes sequential trades; real drawdown can be larger because trades overlap."
             )
 
     with st.expander(f"📜 بند ٹریڈز کا تفصیلی ریکارڈ ({len(df)})"):
