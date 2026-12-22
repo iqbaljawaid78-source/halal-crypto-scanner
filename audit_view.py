@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+import numpy as np
 from datetime import datetime, timezone, timedelta
 from helpers import fmt_price
 from trade_style import style_trades
@@ -15,6 +16,31 @@ def _local(series):
         except Exception:
             out.append(str(val))
     return out
+
+def _attach_computed_r(df):
+    out = df.copy()
+    entry = pd.to_numeric(out["entry"], errors="coerce")
+    sl = pd.to_numeric(out["sl"], errors="coerce")
+    fee = pd.to_numeric(out["fee_pct"], errors="coerce").fillna(0.0)
+    t1_pnl = pd.to_numeric(out["t1_pnl_pct"], errors="coerce")
+    t2_pnl = pd.to_numeric(out["t2_pnl_pct"], errors="coerce")
+
+    sl_pct = ((entry - sl) / entry) * 100.0
+    denom = sl_pct + fee
+    valid_denom = denom.where(denom > 0.0, np.nan)
+
+    out["_r_t1"] = t1_pnl / valid_denom
+    out["_r_t2"] = t2_pnl / valid_denom
+    return out
+
+def _max_drawdown_r(r_series):
+    s = pd.to_numeric(r_series, errors="coerce").dropna()
+    if s.empty:
+        return None
+    cum = s.cumsum()
+    peak = cum.cummax()
+    dd = cum - peak
+    return float(dd.min())
 
 def _calc_group_stats(sub_df):
     total = len(sub_df)
@@ -35,6 +61,13 @@ def _calc_group_stats(sub_df):
     avg_pnl = pd.to_numeric(sub_df["pnl_pct"], errors="coerce").fillna(0.0).mean()
     avg_h = pd.to_numeric(sub_df["hit_hours"], errors="coerce").dropna().mean()
 
+    r1_s = pd.to_numeric(sub_df["_r_t1"], errors="coerce").dropna() if "_r_t1" in sub_df.columns else pd.Series(dtype=float)
+    r2_s = pd.to_numeric(sub_df["_r_t2"], errors="coerce").dropna() if "_r_t2" in sub_df.columns else pd.Series(dtype=float)
+    avg_r1 = float(r1_s.mean()) if not r1_s.empty else None
+    avg_r2 = float(r2_s.mean()) if not r2_s.empty else None
+    dd_r1 = _max_drawdown_r(r1_s)
+    dd_r2 = _max_drawdown_r(r2_s)
+
     return {
         "Trades": total,
         "TP": tp_cnt,
@@ -44,6 +77,9 @@ def _calc_group_stats(sub_df):
         "T1 Hit %": f"{t1_rate:.1f}%",
         "Win % (TP vs SL)": f"{win_resolved:.1f}%",
         "Win % (Incl. Exp/BE)": f"{win_all_non:.1f}%",
+        "Avg T1 R": f"{avg_r1:+.2f}R" if avg_r1 is not None else "—",
+        "Avg T2 R": f"{avg_r2:+.2f}R" if avg_r2 is not None else "—",
+        "Max DD (T1/T2 R)": f"{dd_r1:.2f}R / {dd_r2:.2f}R" if (dd_r1 is not None and dd_r2 is not None) else "—",
         "Net PnL ($)": f"${net_usdt:+.2f}",
         "Avg PnL %": f"{avg_pnl:+.2f}%",
         "Avg Hours": f"{avg_h:.1f}h" if pd.notnull(avg_h) else "—"
@@ -54,7 +90,7 @@ def render_audit(closed_df):
         st.info("ابھی کوئی بند شدہ ٹریڈ موجود نہیں ہے جس کا آڈٹ کیا جا سکے۔")
         return
 
-    df = closed_df.copy()
+    df = _attach_computed_r(closed_df)
 
     versions = sorted([v for v in df["model_version"].astype(str).unique() if v.strip()], reverse=True)
     if not versions:
@@ -114,7 +150,7 @@ def render_audit(closed_df):
         c1, c2, c3, c4, c5, c6 = st.columns(6)
         c1.metric("Total Closed", overall["Trades"], f"BE: {overall['BE']} | Exp: {overall['Expired']}")
         c2.metric("Win Rate (TP vs SL)", overall["Win % (TP vs SL)"], f"{overall['TP']} TP / {overall['TP'] + overall['SL']} resolved")
-        c3.metric("Win Rate (Incl. Exp)", overall["Win % (Incl. Exp/BE)"], f"{overall['TP']} / {overall['Trades']} total")
+        c3.metric("Avg R (T1 / T2)", f"{overall['Avg T1 R']} / {overall['Avg T2 R']}", f"Max DD: {overall['Max DD (T1/T2 R)']}")
         c4.metric("T1 Hit Rate", overall["T1 Hit %"])
         c5.metric("Net Profit / Loss", overall["Net PnL ($)"], f"Avg {overall['Avg PnL %']}")
         c6.metric("Avg Duration", overall["Avg Hours"])
@@ -157,7 +193,6 @@ def render_audit(closed_df):
 
         with st.expander(f"🪙 کوائنز کے لحاظ سے مکمل جدول ({len(coin_df)} Coins)"):
             st.dataframe(coin_df, use_container_width=True, hide_index=True)
-
     st.markdown("##### 📂 کیٹیگری اور کنٹرول موازنہ (Category & Control Audit)")
 
     src_col = df["source"].astype(str)
@@ -186,7 +221,7 @@ def render_audit(closed_df):
     if cat_rows:
         st.dataframe(pd.DataFrame(cat_rows), use_container_width=True, hide_index=True)
 
-    st.markdown("##### 🛡️ BTC Tier تقسیم (Actionable vs Shadow vs CTRL)")
+    st.markdown("##### 🛡️ BTC Tier تقسیم (Actionable vs Shadow vs CTRL — with R-Multiples)")
     tier_col = df["btc_tier"].astype(str).str.upper().replace("", "UNKNOWN")
     tier_labels = [
         ("🟢 BULLISH", "BULLISH"),
@@ -215,6 +250,48 @@ def render_audit(closed_df):
     else:
         st.caption("ابھی تک کسی BTC Tier کی بند ٹریڈ دستیاب نہیں۔")
 
+    with st.expander("📈 Optional What-If Equity Curve (R-Multiple Simulation)"):
+        wc1, wc2 = st.columns([2, 2])
+        whatif_grp = wc1.selectbox(
+            "Select Cohort:",
+            ["Actionable (Excl. Shadow/CTRL)", "Shadow Only", "CTRL Only"],
+            key="audit_whatif_cohort"
+        )
+        whatif_risk = wc2.slider("Risk per Trade (% of Equity):", 0.1, 2.0, 0.5, 0.1, key="audit_whatif_risk")
+
+        if whatif_grp == "Shadow Only":
+            w_df = df[src_col == "shadow"].copy()
+        elif whatif_grp == "CTRL Only":
+            w_df = df[src_col == "CTRL"].copy()
+        else:
+            w_df = strategy_df.copy()
+
+        w_df["_sort_t"] = w_df["closed_at"].replace("", pd.NA).fillna(w_df["opened_at"])
+        w_df = w_df.sort_values("_sort_t")
+        w_df = w_df[w_df["_r_t1"].notnull() | w_df["_r_t2"].notnull()].copy()
+
+        if w_df.empty:
+            st.caption("منتخب گروپ میں What-If چارٹ کے لیے ابھی کافی R ڈیٹا موجود نہیں۔")
+        else:
+            eq_t1, eq_t2 = [1000.0], [1000.0]
+            r_frac = whatif_risk / 100.0
+            for _, wr in w_df.iterrows():
+                r1_v = float(wr["_r_t1"]) if pd.notnull(wr["_r_t1"]) else 0.0
+                r2_v = float(wr["_r_t2"]) if pd.notnull(wr["_r_t2"]) else 0.0
+                eq_t1.append(round(eq_t1[-1] * max(0.0, 1.0 + r1_v * r_frac), 2))
+                eq_t2.append(round(eq_t2[-1] * max(0.0, 1.0 + r2_v * r_frac), 2))
+
+            curve_df = pd.DataFrame({
+                "Trade #": list(range(len(eq_t1))),
+                "T1 Equity ($)": eq_t1,
+                "T2 Equity ($)": eq_t2,
+            }).set_index("Trade #")
+            st.line_chart(curve_df, color=["#2e7d32", "#1565c0"], height=260)
+            st.caption(
+                f"Starting `$1,000.00` at `{whatif_risk:.1f}%` risk/trade over `{len(w_df)}` closed trades ➔ "
+                f"**End T1:** `${eq_t1[-1]:,.2f}` | **End T2:** `${eq_t2[-1]:,.2f}`"
+            )
+
     with st.expander(f"📜 بند ٹریڈز کا تفصیلی ریکارڈ ({len(df)})"):
         c_disp = pd.DataFrame(index=df.index)
         c_disp["symbol"] = df["symbol"]
@@ -227,6 +304,8 @@ def render_audit(closed_df):
         c_disp["status"] = df["status"]
         c_disp["t1_status"] = df["t1_status"]
         c_disp["t2_status"] = df["t2_status"]
+        c_disp["T1_R"] = df["_r_t1"]
+        c_disp["T2_R"] = df["_r_t2"]
         c_disp["pnl_%"] = pd.to_numeric(df["pnl_pct"], errors="coerce")
         c_disp["pnl_$"] = pd.to_numeric(df["pnl_usdt"], errors="coerce")
         c_disp["hit_h"] = pd.to_numeric(df["hit_hours"], errors="coerce")
@@ -239,9 +318,10 @@ def render_audit(closed_df):
             lead_col="symbol", lead_pnl="pnl_%"
         )
         sty = sty.format({
+            "T1_R": lambda x: f"{x:+.2f}R" if pd.notnull(x) else "—",
+            "T2_R": lambda x: f"{x:+.2f}R" if pd.notnull(x) else "—",
             "pnl_%": lambda x: f"{x:+.2f}%" if pd.notnull(x) else "—",
             "pnl_$": lambda x: f"${x:+.2f}" if pd.notnull(x) else "—",
             "hit_h": lambda x: f"{x:.2f}h" if pd.notnull(x) else "—",
         })
         st.dataframe(sty, use_container_width=True, hide_index=True)
-
