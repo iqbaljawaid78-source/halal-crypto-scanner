@@ -6,7 +6,6 @@ from engine import get_active_symbols, evaluate_btc_guard, analyze_coin, MODEL_V
 from momentum_guard import apply_momentum_safeguards
 import paper_store as ps
 
-
 def can_show_entries(item_dict, btc_safe, btc_tier, override_active=False):
     if btc_tier == "TIER3_CRASH":
         return False
@@ -18,7 +17,6 @@ def can_show_entries(item_dict, btc_safe, btc_tier, override_active=False):
         return bool(item_dict.get("bearish_smart_ok"))
     return True
 
-
 def _log_scan_batches(live_results, scan_id, exchange, btc_safe, btc_tier, capital, fee_pct, override_used, scan_source):
     batch_items = []
     actionable_list = [
@@ -27,19 +25,21 @@ def _log_scan_batches(live_results, scan_id, exchange, btc_safe, btc_tier, capit
     ][:10]
 
     for tp in actionable_list:
+        tp["btc_tier"] = btc_tier
         sig_source = "MOM" if tp.get("is_momentum") else "auto"
         batch_items.append((tp, sig_source))
 
-    # صرف ہیڈلیس (cron) فی گھنٹہ اسکین ہی shadow اور CTRL لاگ کرے گا؛ app اسکین صرف actionable لاگ کرے گا
     if scan_source == "cron":
         shadow_candidates = [r for r in live_results if int(r.get("score", 0)) >= 2 and not r.get("actionable")]
         shadow_candidates.sort(key=lambda x: (int(x.get("score", 0)), float(x.get("pct", 0))), reverse=True)
         for sh in shadow_candidates[:15]:
+            sh["btc_tier"] = btc_tier
             batch_items.append((sh, "shadow"))
 
         if live_results:
             ctrl_sample = random.sample(live_results, min(10, len(live_results)))
             for ct in ctrl_sample:
+                ct["btc_tier"] = btc_tier
                 batch_items.append((ct, "CTRL"))
 
     logged_count = 0
@@ -48,7 +48,6 @@ def _log_scan_batches(live_results, scan_id, exchange, btc_safe, btc_tier, capit
             batch_items, capital, fee_pct, override_used=override_used, scan_id=scan_id
         )
     return actionable_list, logged_count
-
 
 def run_watchlist_scan(
     coins_list,
@@ -106,6 +105,7 @@ def run_watchlist_scan(
                         df_15m=res_item.get("m15_df"),
                         rsi_15m=res_item.get("rsi_15m"),
                     )
+                    res_item["btc_tier"] = btc_tier
                 results.append(res_item)
 
     dead_list = [r for r in results if r.get("dead") and r.get("status_type") == "dead"]
