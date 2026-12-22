@@ -41,6 +41,7 @@ SCAN_COLS = [
     "scanned_count", "dead_count", "new_listing_count", "failed_count", "actionable_count"
 ]
 
+VALID_BTC_TIERS = {"BULLISH", "TIER1_MILD", "TIER2_SEVERE", "TIER3_CRASH"}
 REQUIRED_RESTORE_COLS = {"id", "symbol", "exchange", "opened_at", "entry", "sl", "t1", "status"}
 _G_BASE = "https://www." + "googleapis" + ".com/auth/"
 SCOPES = [
@@ -226,35 +227,37 @@ def load(force_refresh=False):
     _READ_CACHE["df"] = norm
     return norm.copy()
 
+def load_scans():
+    is_gs, _ = get_storage_status()
+    if is_gs:
+        try:
+            ws_s = _open_scans_worksheet()
+            headers, rows = _ensure_headers(ws_s, SCAN_COLS)
+            if not rows:
+                return pd.DataFrame(columns=SCAN_COLS)
+            hlen = len(headers)
+            padded = [(r + [""] * (hlen - len(r)))[:hlen] for r in rows]
+            return pd.DataFrame(padded, columns=headers)
+        except Exception:
+            return pd.DataFrame(columns=SCAN_COLS)
+    if os.path.exists(SCANS_FILE):
+        try:
+            return pd.read_csv(SCANS_FILE, dtype=str, keep_default_na=False)
+        except Exception:
+            pass
+    return pd.DataFrame(columns=SCAN_COLS)
+
 def get_last_btc_tier(force_refresh=False):
     now_s = time.time()
     if not force_refresh and _SCAN_TIER_CACHE["ts"] > 0 and (now_s - _SCAN_TIER_CACHE["ts"]) < READ_CACHE_TTL:
         return _SCAN_TIER_CACHE["tier"]
 
-    is_gs, _ = get_storage_status()
+    sdf = load_scans()
     last_tier = None
-    if is_gs:
-        try:
-            ws_s = _open_scans_worksheet()
-            headers, rows = _ensure_headers(ws_s, SCAN_COLS)
-            if rows and "btc_tier" in headers:
-                t_idx = headers.index("btc_tier")
-                for r in reversed(rows):
-                    if len(r) > t_idx and str(r[t_idx]).strip():
-                        last_tier = str(r[t_idx]).strip().upper()
-                        break
-        except Exception:
-            pass
-    else:
-        if os.path.exists(SCANS_FILE):
-            try:
-                sdf = pd.read_csv(SCANS_FILE, dtype=str, keep_default_na=False)
-                if not sdf.empty and "btc_tier" in sdf.columns:
-                    valid_t = [str(x).strip().upper() for x in sdf["btc_tier"] if str(x).strip()]
-                    if valid_t:
-                        last_tier = valid_t[-1]
-            except Exception:
-                pass
+    if not sdf.empty and "btc_tier" in sdf.columns:
+        valid_t = [str(x).strip().upper() for x in sdf["btc_tier"] if str(x).strip().upper() in VALID_BTC_TIERS]
+        if valid_t:
+            last_tier = valid_t[-1]
 
     _SCAN_TIER_CACHE["ts"] = now_s
     _SCAN_TIER_CACHE["tier"] = last_tier
@@ -272,7 +275,7 @@ def log_scan_summary(scan_row):
             _gsheet_retry(lambda: ws_s.add_rows(needed - ws_s.row_count + 50))
         _gsheet_retry(lambda: ws_s.append_rows(vals, value_input_option="RAW"))
     else:
-        sdf = pd.read_csv(SCANS_FILE, dtype=str, keep_default_na=False) if os.path.exists(SCANS_FILE) else pd.DataFrame(columns=SCAN_COLS)
+        sdf = load_scans()
         new_s = pd.DataFrame([row_dict])
         sdf = new_s if sdf.empty else pd.concat([sdf, new_s], ignore_index=True)
         sdf.to_csv(SCANS_FILE, index=False)
@@ -342,15 +345,69 @@ def apply_merge_restore(uploaded_df):
         _save_local(merged)
     return True, f"کامیابی سے {stats['new_rows']} نئی قطاریں شامل ہو گئیں ({stats['skipped_dups']} ڈپلیکیٹس نظرانداز ہوئیں)۔"
 
-def import_local_csv_to_sheet():
-    if not os.path.exists(FILE):
-        return False, "مقامی paper_trades.csv فائل موجود نہیں ہے۔"
-    local_df = _load_local()
-    if local_df.empty:
-        return False, "مقامی paper_trades.csv فائل خالی ہے۔"
-    return apply_merge_restore(local_df)
+def repair_unknown_btc_tiers():
+    df = load(force_refresh=True)
+    if df.empty:
+        return 0, "No trades found."
 
+    sdf = load_scans()
+    scan_tier_map = {}
+    if not sdf.empty and "scan_id" in sdf.columns and "btc_tier" in sdf.columns:
+        for _, sr in sdf.iterrows():
+            sid = str(sr.get("scan_id", "")).strip()
+            st_val = str(sr.get("btc_tier", "")).strip().upper()
+            if sid and st_val in VALID_BTC_TIERS:
+                scan_tier_map[sid] = st_val
+
+    updated_by_id = {}
+    for i, r in df.iterrows():
+        cur_t = str(r.get("btc_tier", "")).strip().upper()
+        if cur_t in VALID_BTC_TIERS:
+            continue
+        sid = str(r.get("scan_id", "")).strip()
+        resolved = scan_tier_map.get(sid)
+        if not resolved:
+            b_state = str(r.get("btc_state", "")).strip().upper()
+            resolved = "BULLISH" if b_state == "BULLISH" else "TIER1_MILD"
+        row_dict = r.to_dict()
+        row_dict["btc_tier"] = resolved
+        df.at[i, "btc_tier"] = resolved
+        updated_by_id[str(r["id"]).strip()] = row_dict
+
+    if not updated_by_id:
+        return 0, "All trades already have valid btc_tier values."
+
+    is_gs, _ = get_storage_status()
+    if is_gs:
+        ws = _open_worksheet()
+        headers, sheet_rows = _ensure_headers(ws, COLS)
+        id_col_idx = headers.index("id")
+        end_col_let = _col_letter(len(headers))
+        batch_payload = []
+        for row_idx, s_row in enumerate(sheet_rows, start=2):
+            row_id = str(s_row[id_col_idx]).strip() if len(s_row) > id_col_idx else ""
+            if row_id in updated_by_id:
+                upd = updated_by_id[row_id]
+                batch_payload.append({
+                    "range": f"A{row_idx}:{end_col_let}{row_idx}",
+                    "values": [[str(upd.get(h, "")) for h in headers]]
+                })
+        if batch_payload:
+            _gsheet_retry(lambda: ws.batch_update(batch_payload, value_input_option="RAW"))
+        _clear_read_cache()
+    else:
+        _save_local(df)
+
+    return len(updated_by_id), f"Repaired btc_tier on {len(updated_by_id)} historical rows."
 def _build_trade_row(sig, source, capital, fee_pct, override_used, scan_id, now_dt, row_id):
+    raw_tier = str(sig.get("btc_tier", "")).strip().upper()
+    if raw_tier not in VALID_BTC_TIERS:
+        b_state = str(sig.get("btc_state", "")).strip().upper()
+        if b_state == "BULLISH":
+            raw_tier = "BULLISH"
+        else:
+            raise ValueError(f"Missing valid btc_tier on signal for {sig.get('symbol')} (got '{raw_tier}')")
+
     ov_val = sig.get("override_tag") or ("ON" if override_used else "OFF")
     final_scan_id = str(scan_id or sig.get("scan_id", ""))
     row = {c: "" for c in COLS}
@@ -368,7 +425,7 @@ def _build_trade_row(sig, source, capital, fee_pct, override_used, scan_id, now_
         "score_n": str(sig["score_n"]), "score_pts": str(sig["score_pts"]),
         "tier": str(sig.get("tier", f"{sig['score_n']}/5")),
         "btc_state": str(sig.get("btc_state", "UNKNOWN")),
-        "btc_tier": str(sig.get("btc_tier", "UNKNOWN")),
+        "btc_tier": raw_tier,
         "override": str(ov_val),
         "vol_ratio": str(sig.get("vol_ratio", "")),
         "vol_ratio_1h": str(sig.get("vol_ratio_1h", "")),
@@ -453,7 +510,6 @@ def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
         merged = new_df if df.empty else pd.concat([df, new_df], ignore_index=True)
         _save_local(merged)
     return len(new_rows)
-
 def refresh_open_trades(source_filter=None):
     is_gs, _ = get_storage_status()
     df = load(force_refresh=True)
@@ -533,3 +589,140 @@ def refresh_open_trades(source_filter=None):
         _save_local(df)
 
     return done, errors
+
+def load_with_archives(include_archives=False):
+    base_df = load()
+    if not include_archives:
+        return base_df
+
+    is_gs, _ = get_storage_status()
+    if not is_gs:
+        return base_df
+
+    sh = _open_spreadsheet()
+    if sh is None:
+        return base_df
+
+    frames = [base_df]
+    try:
+        worksheets = _gsheet_retry(lambda: sh.worksheets())
+        for ws in worksheets:
+            if str(ws.title).startswith("archive_"):
+                vals = _gsheet_retry(lambda w=ws: w.get_all_values())
+                if len(vals) > 1:
+                    headers = [str(h).strip() for h in vals[0]]
+                    hlen = len(headers)
+                    padded = [(r + [""] * (hlen - len(r)))[:hlen] for r in vals[1:]]
+                    frames.append(normalize_df(pd.DataFrame(padded, columns=headers)))
+    except Exception:
+        pass
+
+    if len(frames) == 1:
+        return base_df
+    combined = pd.concat(frames, ignore_index=True)
+    return combined.drop_duplicates(subset=["id"], keep="first")
+
+def _collect_archivable_rows(df, keep_days=7):
+    now_dt = now_utc()
+    cutoff = now_dt - pd.Timedelta(days=keep_days)
+    by_week = {}
+    for _, r in df.iterrows():
+        st_val = str(r.get("status", "")).strip()
+        if st_val not in ("TP", "BE", "SL", "EXPIRED"):
+            continue
+        ts_str = str(r.get("closed_at") or r.get("opened_at") or "").strip()
+        try:
+            dt = datetime.fromisoformat(ts_str)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            continue
+        if dt < cutoff:
+            iso_y, iso_w, _ = dt.isocalendar()
+            tab_name = f"archive_{iso_y}_W{iso_w:02d}"
+            by_week.setdefault(tab_name, []).append(r.to_dict())
+    return by_week
+
+def preview_archive_dry_run(keep_days=7):
+    df = load(force_refresh=True)
+    if df.empty:
+        return 0, {}
+    by_week = _collect_archivable_rows(df, keep_days=keep_days)
+    summary = {tab: len(rows) for tab, rows in sorted(by_week.items())}
+    return sum(summary.values()), summary
+
+def copy_closed_to_archive_tabs(keep_days=7):
+    is_gs, _ = get_storage_status()
+    if not is_gs:
+        return False, "Google Sheets فعال نہیں ہے۔"
+    df = load(force_refresh=True)
+    by_week = _collect_archivable_rows(df, keep_days=keep_days)
+    if not by_week:
+        return True, "7 دن سے پرانی کوئی بند ٹریڈ موجود نہیں۔"
+
+    sh = _open_spreadsheet()
+    copied_total = 0
+    for tab_name, rows_list in by_week.items():
+        try:
+            ws_arch = _gsheet_retry(lambda t=tab_name: sh.worksheet(t))
+        except Exception:
+            ws_arch = _gsheet_retry(lambda t=tab_name: sh.add_worksheet(title=t, rows=500, cols=len(COLS)))
+        headers, data_rows = _ensure_headers(ws_arch, COLS)
+        existing_arch_ids = set()
+        if "id" in headers:
+            id_i = headers.index("id")
+            existing_arch_ids = {str(sr[id_i]).strip() for sr in data_rows if len(sr) > id_i}
+        new_vals = [
+            [str(rd.get(h, "")) for h in headers]
+            for rd in rows_list
+            if str(rd.get("id", "")).strip() not in existing_arch_ids
+        ]
+        if new_vals:
+            needed = 1 + len(data_rows) + len(new_vals)
+            if ws_arch.row_count < needed:
+                _gsheet_retry(lambda w=ws_arch, n=needed: w.add_rows(n - w.row_count + 50))
+            _gsheet_retry(lambda w=ws_arch, v=new_vals: w.append_rows(v, value_input_option="RAW"))
+            copied_total += len(new_vals)
+
+    return True, f"{copied_total} قطاریں متعلقہ archive_YYYY_WW ٹیبز میں محفوظ ہو گئیں (مرکزی شیٹ سے ابھی کچھ حذف نہیں ہوا)۔"
+
+def remove_already_archived_from_main(keep_days=7):
+    is_gs, _ = get_storage_status()
+    if not is_gs:
+        return False, "Google Sheets فعال نہیں ہے۔"
+    df = load(force_refresh=True)
+    by_week = _collect_archivable_rows(df, keep_days=keep_days)
+    if not by_week:
+        return True, "حذف کرنے کے لیے کوئی پرانی بند قطار موجود نہیں۔"
+
+    sh = _open_spreadsheet()
+    verified_archived_ids = set()
+    for tab_name in by_week.keys():
+        try:
+            ws_arch = _gsheet_retry(lambda t=tab_name: sh.worksheet(t))
+            a_vals = _gsheet_retry(lambda w=ws_arch: w.get_all_values())
+            if len(a_vals) > 1 and "id" in a_vals[0]:
+                id_i = a_vals[0].index("id")
+                for sr in a_vals[1:]:
+                    if len(sr) > id_i and str(sr[id_i]).strip():
+                        verified_archived_ids.add(str(sr[id_i]).strip())
+        except Exception:
+            pass
+
+    if not verified_archived_ids:
+        return False, "پہلے 'Copy to Archive Tabs' چلائیں—ابھی آرکائیو ٹیبز میں قطاریں تصدیق شدہ نہیں ہیں۔"
+
+    ws_main = _open_worksheet()
+    m_headers, m_rows = _ensure_headers(ws_main, COLS)
+    id_col = m_headers.index("id")
+    del_indices = []
+    for idx_1based, s_row in enumerate(m_rows, start=2):
+        rid = str(s_row[id_col]).strip() if len(s_row) > id_col else ""
+        if rid in verified_archived_ids:
+            del_indices.append(idx_1based)
+
+    for r_idx in reversed(del_indices):
+        _gsheet_retry(lambda ri=r_idx: ws_main.delete_rows(ri))
+
+    _clear_read_cache()
+    return True, f"تصدیق شدہ {len(del_indices)} آرکائیو قطاریں مرکزی شیٹ سے ہٹا دی گئیں۔"
