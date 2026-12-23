@@ -137,7 +137,10 @@ with st.sidebar:
 
     target_t2_net = st.slider("Target 2 Net Profit (%)", 1.0, 6.0, 2.0, 0.2) / 100
     target_t1_net = target_t2_net * 0.70
-    st.caption(f"T1: +{target_t1_net*100:.2f}%  |  T2: +{target_t2_net*100:.2f}%")
+    custom_sl_pct = st.slider("Stop-Loss % (0 = Auto ATR)", 0.0, 4.0, 0.0, 0.1)
+    sl_disp = "Auto (ATR)" if custom_sl_pct == 0.0 else f"-{custom_sl_pct:.1f}%"
+    st.caption(f"T1: +{target_t1_net*100:.2f}% | T2: +{target_t2_net*100:.2f}% | SL: {sl_disp}")
+
     capital = st.number_input("Practice Log Capital (USDT)", min_value=10.0, max_value=100000.0, value=100.0, step=10.0)
     st.divider()
     st.caption("📐 Pro Risk Sizing (Session Only)")
@@ -227,6 +230,7 @@ def _execute_watchlist_scan(override_used=False):
             scan_source="app",
             max_workers=16,
             btc_eval=(btc_safe, btc_tier, btc_status, btc_metrics, btc_1h_df),
+            custom_sl_pct=custom_sl_pct,
         )
 
     live_results = out["live_results"]
@@ -313,7 +317,11 @@ with tab_market:
     search_coin = sc1.text_input("Quick Symbol Lookup", placeholder="Instant single-coin analysis (e.g., ALGO, SUI, NEAR)...", label_visibility="collapsed")
     if sc2.button("Analyze Symbol", use_container_width=True) and search_coin.strip():
         with st.spinner(f"Analyzing {search_coin.upper()}..."):
-            s_res = analyze_coin(search_coin, exchange, btc_safe, total_fee, target_t1_net, target_t2_net, capital, btc_tier=btc_tier)
+            s_res = analyze_coin(
+                search_coin, exchange, btc_safe, total_fee,
+                target_t1_net, target_t2_net, capital,
+                btc_tier=btc_tier, custom_sl_pct=custom_sl_pct
+            )
             if s_res and not s_res.get('dead'):
                 if s_res.get('is_momentum'):
                     s_res = apply_momentum_safeguards(s_res, total_fee * 100, df_15m=s_res.get('m15_df'), rsi_15m=s_res.get('rsi_15m'))
