@@ -454,7 +454,8 @@ with tab_market:
             capital=capital,
             fee_pct=total_fee * 100,
             t1_net=target_t1_net,
-            t2_net=target_t2_net
+            t2_net=target_t2_net,
+            btc_tier=btc_tier
         )
 
     with sub_rs:
