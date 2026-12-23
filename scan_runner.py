@@ -55,21 +55,18 @@ def _log_scan_batches(
     }
 
     if scan_source == "cron":
-        # Shadow capped at 10 per scan
         shadow_candidates = [r for r in live_results if int(r.get("score", 0)) >= 2 and not r.get("actionable")]
         shadow_candidates.sort(key=lambda x: (int(x.get("score", 0)), float(x.get("pct", 0))), reverse=True)
         for sh in shadow_candidates[:10]:
             sh["btc_tier"] = btc_tier
             batch_items.append((sh, "shadow"))
 
-        # 10 random baseline control trades
         if live_results:
             ctrl_sample = random.sample(live_results, min(10, len(live_results)))
             for ct in ctrl_sample:
                 ct["btc_tier"] = btc_tier
                 batch_items.append((ct, "CTRL"))
 
-        # Feed (ranks 1-3) and feed_rest (ranks 4-6) per category
         ranked_all, funnel = build_ranked_candidates(
             live_results=live_results,
             btc_1h_df=btc_1h_df,
@@ -105,6 +102,7 @@ def run_watchlist_scan(
     scan_source="app",
     max_workers=12,
     btc_eval=None,
+    custom_sl_pct=0.0,
 ):
     t0 = time.time()
     scan_id = f"{exchange}-{int(t0)}"
@@ -136,6 +134,7 @@ def run_watchlist_scan(
                 capital,
                 active_map.get(c, 0),
                 btc_tier,
+                custom_sl_pct,
             )
             for c in scan_list
         ]
