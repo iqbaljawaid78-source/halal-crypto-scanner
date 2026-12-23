@@ -1,0 +1,83 @@
+name: One-Time History Import (Merge by ID)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Run mode: dry_run (preview counts only) or apply (append missing IDs)"
+        required: true
+        default: "dry_run"
+        type: choice
+        options:
+          - dry_run
+          - apply
+      csv_path:
+        description: "Path to CSV file in repository"
+        required: true
+        default: "paper_trades_merged.csv"
+        type: string
+
+jobs:
+  import-history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: "requirements-actions.txt"
+
+      - name: Install minimal dependencies
+        run: pip install -r requirements-actions.txt
+
+      - name: Preview or Apply Non-Overwriting Merge Import
+        env:
+          GSHEET_URL: ${{ secrets.GSHEET_URL }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          IMPORT_MODE: ${{ github.event.inputs.mode }}
+          CSV_PATH: ${{ github.event.inputs.csv_path }}
+        run: |
+          python - << 'EOF'
+          import os, sys
+          import pandas as pd
+          import paper_store as ps
+
+          mode = os.environ.get("IMPORT_MODE", "dry_run").strip()
+          csv_path = os.environ.get("CSV_PATH", "paper_trades_merged.csv").strip()
+
+          ok_gs, status_msg = ps.get_storage_status()
+          print(status_msg)
+          if not ok_gs:
+              print("ERROR: Google Sheets credentials not configured.")
+              sys.exit(1)
+
+          if not os.path.exists(csv_path):
+              print(f"ERROR: File not found in repository: {csv_path}")
+              sys.exit(1)
+
+          up_df = pd.read_csv(csv_path, dtype=str, keep_default_na=False)
+          ok_v, v_msg, stats = ps.preview_merge_restore(up_df)
+          if not ok_v:
+              print(f"ERROR: {v_msg}")
+              sys.exit(1)
+
+          print(
+              f"DRY-RUN PREVIEW ({csv_path}) -> current_sheet_rows={stats['current_rows']} | "
+              f"uploaded_csv_rows={stats['uploaded_rows']} | new_rows_to_add={stats['new_rows']} | "
+              f"duplicate_ids_skipped={stats['skipped_dups']} | rows_deleted=0"
+          )
+
+          if mode == "dry_run":
+              print("DRY-RUN COMPLETE: No rows were modified or deleted.")
+              sys.exit(0)
+
+          ok_m, m_msg = ps.apply_merge_restore(up_df)
+          print(f"APPLY RESULT: {m_msg}")
+          if not ok_m:
+              sys.exit(1)
+          EOF
