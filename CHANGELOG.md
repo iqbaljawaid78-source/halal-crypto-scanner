@@ -1,3 +1,9 @@
+Round 7 Step 1 Review Fixes — RS 1h Index Alignment, Row Breakdown & Schedule Update
+Files Changed: feed_builder.py, paper_store.py, scan_runner.py, .github/scripts/run_cron.py, test_feed_step1.py, .github/workflows/refresh_trades.yml, CHANGELOG.md
+Exact Changes:
+Normalized coin 1h closed candle frames via normalize_1h() in feed_builder.py so DatetimeIndex aligns with btc_closed in relative_strength.scan() without extra API calls, filtering strictly on RS >= 4/5 (and bearish_smart_ok outside BULLISH).
+Added add_trades_batch_detailed() in paper_store.py and per-source NewRowsLogged breakdown logging in scan_runner.py / run_cron.py (actionable, shadow, CTRL, feed, feed_rest, skipped_cooldown). Note: Step 2 feed and feed_rest cohort logging (ranks 1–3 as feed, ranks 4–6 as feed_rest) was started early alongside Step 1 batch logging.
+Prevented duplicated summary lines in step_summary() via single-block flushed output, added Case 5 offline RS wiring test in test_feed_step1.py, and updated .github/workflows/refresh_trades.yml schedule to "17 * * * *" plus 3-hourly backup ("47 */3 * * *") with if: ${{ !cancelled() }}.
 ## Round 7 — Mobile Filtered Candidates Feed ("آج کے امیدوار (فلٹر کے مطابق)") & Cron Hardening
 
 ### 1. Decoupled Cron Script, Dual Schedule & Heartbeat (`.github/scripts/run_cron.py`, `.github/workflows/refresh_trades.yml`, `paper_store.py`, `app.py`)
