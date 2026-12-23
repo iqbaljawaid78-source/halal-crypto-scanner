@@ -155,6 +155,15 @@ def _fval(val, default=0.0):
     except Exception:
         return default
 
+def round_sig_price(val, sig=6):
+    try:
+        v = float(val)
+        if v == 0.0 or math.isnan(v) or math.isinf(v):
+            return v
+        return float(f"{v:.{sig}g}")
+    except Exception:
+        return val
+
 def _prep_1h_frame(df1h):
     if df1h is None or df1h.empty:
         return None
@@ -326,17 +335,31 @@ def build_ranked_candidates(
 
     cat_order = get_category_order(tier_u)
     out_rows = []
+    seen_by_sym = {}
     for cat in cat_order:
         items = pools.get(cat, [])[: FEED_RANK_CONFIG["LOG_REST_END"]]
         written_cnt = 0
         for rank_idx, item in enumerate(items, start=1):
             is_top = rank_idx <= FEED_RANK_CONFIG["LOG_TOP_PER_CAT"]
+            feed_flag = f"feed_cat_{cat};feed_rank_{rank_idx}"
+            sym_u = str(item.get("symbol", "")).strip().upper()
+            if sym_u in seen_by_sym:
+                existing_row = seen_by_sym[sym_u]
+                prev_flags = str(existing_row.get("flags", "")).strip()
+                existing_row["flags"] = f"{prev_flags};{feed_flag}" if prev_flags else feed_flag
+                if is_top and existing_row.get("feed_bucket") != "feed":
+                    existing_row["feed_bucket"] = "feed"
+                    written_cnt += 1
+                continue
+
             if is_top:
                 written_cnt += 1
-            feed_flag = f"feed_cat_{cat};feed_rank_{rank_idx}"
             base_flags = str(item.get("flags", "")).strip()
             comb_flags = f"{base_flags};{feed_flag}" if base_flags else feed_flag
             row_copy = dict(item)
+            for p_col in ("entry", "sl", "t1", "t2", "tp1", "tp2", "price"):
+                if p_col in row_copy and row_copy[p_col] not in ("", None):
+                    row_copy[p_col] = round_sig_price(row_copy[p_col], sig=6)
             row_copy["feed_category"] = cat
             row_copy["feed_rank"] = rank_idx
             row_copy["feed_bucket"] = "feed" if is_top else "feed_rest"
@@ -345,6 +368,7 @@ def build_ranked_candidates(
             row_copy["scan_time"] = scan_time_iso
             row_copy["btc_tier"] = tier_u
             out_rows.append(row_copy)
+            seen_by_sym[sym_u] = row_copy
         funnel[cat_to_key[cat]]["written"] = written_cnt
 
     if blockers:
@@ -352,7 +376,6 @@ def build_ranked_candidates(
         funnel["top_blocker"] = f"{top_b_name} (removed {top_b_cnt} candidates)"
 
     return out_rows, funnel
-
 def _utc_6h_block(ts_str):
     try:
         dt = datetime.fromisoformat(str(ts_str).strip())
