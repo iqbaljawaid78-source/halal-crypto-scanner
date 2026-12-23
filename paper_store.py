@@ -204,7 +204,6 @@ def _ensure_headers(ws, expected_cols=COLS):
         _gsheet_retry(lambda: ws.update(range_name=f"A1:{_col_letter(len(new_headers))}1", values=[new_headers], value_input_option="RAW"))
         headers = new_headers
     return headers, vals[1:]
-
 def _load_local():
     if os.path.exists(FILE):
         try:
@@ -655,9 +654,16 @@ def add_trade(sig, capital, fee_pct, override_used=False, source="main", scan_id
         _save_local(merged)
     return True, "پریکٹس ٹریڈ شروع ہو گیا ہے۔"
 
-def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
+def add_trades_batch_detailed(items, capital, fee_pct, override_used=False, scan_id=""):
+    stats = {
+        "logged_total": 0,
+        "skipped_invalid": 0,
+        "skipped_cooldown": 0,
+        "by_source": {"actionable": 0, "shadow": 0, "CTRL": 0, "feed": 0, "feed_rest": 0},
+    }
     if not items:
-        return 0, 0
+        return stats
+
     df = load()
     now_dt = now_utc()
     existing_open = set()
@@ -676,26 +682,32 @@ def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
                 pass
 
     new_rows = []
-    skipped_invalid = 0
     base_ts = int(time.time())
     for idx, (sig, source) in enumerate(items):
         sym = str(sig.get("symbol", "")).strip()
         src = str(source).strip()
         if (sym, src) in existing_open or (sym, src) in recent_pairs:
+            stats["skipped_cooldown"] += 1
             continue
         row_id = f"{sym}-{src}-{base_ts}-{idx}"
         try:
             built = _build_trade_row(sig, src, capital, fee_pct, override_used, scan_id, now_dt, row_id)
         except ValueError as ve:
-            skipped_invalid += 1
+            stats["skipped_invalid"] += 1
             print(f"Skipping invalid trade row ({sym}/{src}): {ve}")
             continue
         existing_open.add((sym, src))
         recent_pairs.add((sym, src))
         new_rows.append(built)
 
+        bucket_key = "actionable" if src in ("auto", "MOM", "MOM2", "main") else src
+        if bucket_key in stats["by_source"]:
+            stats["by_source"][bucket_key] += 1
+        else:
+            stats["by_source"][bucket_key] = 1
+
     if not new_rows:
-        return 0, skipped_invalid
+        return stats
 
     new_df = pd.DataFrame(new_rows)
     is_gs, _ = get_storage_status()
@@ -704,8 +716,13 @@ def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
     else:
         merged = new_df if df.empty else pd.concat([df, new_df], ignore_index=True)
         _save_local(merged)
-    return len(new_rows), skipped_invalid
 
+    stats["logged_total"] = len(new_rows)
+    return stats
+
+def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
+    st_res = add_trades_batch_detailed(items, capital, fee_pct, override_used=override_used, scan_id=scan_id)
+    return st_res["logged_total"], st_res["skipped_invalid"]
 def refresh_open_trades(source_filter=None):
     is_gs, _ = get_storage_status()
     df = load(force_refresh=True)
@@ -922,4 +939,3 @@ def remove_already_archived_from_main(keep_days=7):
 
     _clear_read_cache()
     return True, f"تصدیق شدہ {len(del_indices)} آرکائیو قطاریں مرکزی شیٹ سے ہٹا دی گئیں۔"
-
