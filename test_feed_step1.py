@@ -1,11 +1,33 @@
 import os
 import tempfile
+import numpy as np
 import pandas as pd
 import paper_store as ps
 from feed_builder import build_ranked_candidates, compute_category_stats
 
+def _make_1h_df(closes, volumes=None, start_ms=1798000000000):
+    n = len(closes)
+    if volumes is None:
+        volumes = [1000.0] * n
+    rows = []
+    for i in range(n):
+        c = float(closes[i])
+        o = float(closes[i - 1]) if i > 0 else c
+        h = max(o, c) * 1.002
+        l = min(o, c) * 0.998
+        rows.append({
+            "open_time": start_ms + i * 3600000,
+            "open": o,
+            "high": h,
+            "low": l,
+            "close": c,
+            "volume": float(volumes[i]),
+            "q_vol": float(volumes[i]) * c,
+        })
+    return pd.DataFrame(rows)
+
 def run_all_tests():
-    # 0. Reproduce and verify the tuple-unpacking fix from workflow line 107
+    # 0. Reproduce and verify the tuple-unpacking fix
     sample_sig = {
         "symbol": "ETH", "exchange": "Binance", "entry": 3000.0, "sl": 2940.0,
         "t1": 3048.0, "t2": 3066.0, "score": 5, "score_pts": "92",
@@ -21,14 +43,12 @@ def run_all_tests():
         scan_time_iso="2026-12-23T00:00:00+00:00",
         tickers_override={},
     )
-    # Failing shape check (treating tuple as list of dicts)
     try:
         _ = [r.get("feed_bucket") for r in res_tuple]
         raise AssertionError("Expected AttributeError when iterating tuple without unpacking")
     except AttributeError as e:
         print(f"REPRODUCED FAILING SHAPE: {type(e).__name__}: {e}")
 
-    # Fixed unpacking check
     ranked_rows, funnel = res_tuple
     top_rows = [r for r in ranked_rows if r.get("feed_bucket") == "feed"]
     assert len(top_rows) == 1 and top_rows[0]["symbol"] == "ETH"
@@ -122,6 +142,42 @@ def run_all_tests():
         assert (df_stats["excess_r"] == "evidence insufficient").all()
         assert (df_stats["avg_t1_r"] == "evidence insufficient").all()
         print("PASS Case 4: category_stats has exact 13 columns and empty rows show 'evidence insufficient' (not zeros).")
+
+        # Case 5: RS wiring on cached 1h candles (only RS >= 4/5 passes, no extra API calls)
+        btc_closes = np.linspace(50000.0, 48500.0, 70)
+        btc_1h = _make_1h_df(btc_closes)
+        strong_rs_closes = np.linspace(10.0, 11.5, 69)
+        weak_rs_closes = np.linspace(10.0, 9.2, 69)
+        rs_cands = [
+            {
+                "symbol": "STRONG_RS", "exchange": "Binance", "entry": 11.5, "sl": 11.2,
+                "t1": 11.7, "t2": 11.8, "score": 3, "score_pts": "65 pts",
+                "actionable": False, "is_momentum": False, "bearish_smart_ok": True,
+                "good_rr": True, "vol_ratio_1h": 2.4, "flags": "",
+                "h1_closed": _make_1h_df(strong_rs_closes),
+            },
+            {
+                "symbol": "WEAK_RS", "exchange": "Binance", "entry": 9.2, "sl": 9.0,
+                "t1": 9.4, "t2": 9.5, "score": 5, "score_pts": "95 pts",
+                "actionable": True, "is_momentum": False, "bearish_smart_ok": True,
+                "good_rr": True, "vol_ratio_1h": 1.8, "flags": "",
+                "h1_closed": _make_1h_df(weak_rs_closes),
+            },
+        ]
+        r5, f5 = build_ranked_candidates(
+            live_results=rs_cands,
+            btc_1h_df=btc_1h,
+            btc_tier="TIER1_MILD",
+            watchlist_coins=["STRONG_RS", "WEAK_RS"],
+            scan_id="Synth-RS",
+            scan_time_iso="2026-12-23T04:00:00+00:00",
+            tickers_override={},
+        )
+        rs_written_syms = [r["symbol"] for r in r5 if r.get("feed_category") == "rs"]
+        assert f5["RS"]["eligible"] == 2
+        assert f5["RS"]["passed"] == 1
+        assert rs_written_syms == ["STRONG_RS"]
+        print(f"PASS Case 5: RS wired on 1h candles (eligible={f5['RS']['eligible']}, passed={f5['RS']['passed']}, written={rs_written_syms}).")
 
     print("ALL STEP 1 SYNTHETIC TESTS PASSED.")
 
