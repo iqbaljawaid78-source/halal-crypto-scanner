@@ -21,6 +21,9 @@ except Exception:
 
 FILE = "paper_trades.csv"
 SCANS_FILE = "scans_log.csv"
+LATEST_FEED_FILE = "latest_feed.csv"
+CAT_STATS_FILE = "category_stats.csv"
+
 COLS = [
     "id", "symbol", "exchange", "source", "model_version", "eval_version", "scan_id",
     "opened_at", "entry", "sl", "t1", "t2", "exit_target", "est_hours", "est_hours_alt",
@@ -41,6 +44,17 @@ SCAN_COLS = [
     "scanned_count", "dead_count", "new_listing_count", "failed_count", "actionable_count"
 ]
 
+LATEST_FEED_COLS = [
+    "category", "coin", "exchange", "scan_id", "scan_time",
+    "entry", "sl", "t1", "t2", "btc_tier", "rank", "flags"
+]
+
+CAT_STATS_COLS = [
+    "category", "btc_tier_group", "n_blocks", "blocks_missing", "n_trades",
+    "avg_t1_r", "avg_t2_r", "avg_ctrl_r", "excess_r", "ci_lower", "ci_upper",
+    "positive_weeks_streak", "updated_at"
+]
+
 VALID_BTC_TIERS = {"BULLISH", "TIER1_MILD", "TIER2_SEVERE", "TIER3_CRASH"}
 REQUIRED_RESTORE_COLS = {"id", "symbol", "exchange", "opened_at", "entry", "sl", "t1", "status"}
 _G_BASE = "https://www." + "googleapis" + ".com/auth/"
@@ -51,6 +65,8 @@ SCOPES = [
 
 _READ_CACHE = {"ts": 0.0, "df": None}
 _SCAN_TIER_CACHE = {"ts": 0.0, "tier": None}
+_FEED_CACHE = {"ts": 0.0, "df": None}
+_STATS_CACHE = {"ts": 0.0, "df": None}
 READ_CACHE_TTL = 45.0
 
 def now_utc():
@@ -127,17 +143,19 @@ def _open_worksheet():
     sh = _open_spreadsheet()
     return sh.sheet1 if sh is not None else None
 
-def _open_scans_worksheet():
+def _open_named_worksheet(title, cols_list, default_rows=200):
     sh = _open_spreadsheet()
     if sh is None:
         return None
     try:
-        return _gsheet_retry(lambda: sh.worksheet("scans"))
+        return _gsheet_retry(lambda: sh.worksheet(title))
     except Exception:
-        ws = _gsheet_retry(lambda: sh.add_worksheet(title="scans", rows=1000, cols=len(SCAN_COLS)))
-        _gsheet_retry(lambda: ws.update(range_name=f"A1:{_col_letter(len(SCAN_COLS))}1", values=[SCAN_COLS], value_input_option="RAW"))
+        ws = _gsheet_retry(lambda: sh.add_worksheet(title=title, rows=default_rows, cols=len(cols_list)))
+        _gsheet_retry(lambda: ws.update(range_name=f"A1:{_col_letter(len(cols_list))}1", values=[cols_list], value_input_option="RAW"))
         return ws
 
+def _open_scans_worksheet():
+    return _open_named_worksheet("scans", SCAN_COLS, default_rows=1000)
 def normalize_df(df):
     for c in COLS:
         if c not in df.columns:
@@ -284,6 +302,73 @@ def log_scan_summary(scan_row):
     _SCAN_TIER_CACHE["ts"] = time.time()
     _SCAN_TIER_CACHE["tier"] = str(row_dict.get("btc_tier", "")).strip().upper() or None
 
+def _overwrite_small_tab(tab_name, cols_list, rows_dicts, local_file):
+    is_gs, _ = get_storage_status()
+    matrix = [cols_list]
+    for rd in rows_dicts:
+        matrix.append([str(rd.get(c, "")) for c in cols_list])
+
+    if is_gs:
+        ws = _open_named_worksheet(tab_name, cols_list, default_rows=max(50, len(matrix) + 10))
+        _gsheet_retry(lambda: ws.clear())
+        end_let = _col_letter(len(cols_list))
+        _gsheet_retry(lambda: ws.update(range_name=f"A1:{end_let}{len(matrix)}", values=matrix, value_input_option="RAW"))
+    else:
+        df_out = pd.DataFrame(rows_dicts, columns=cols_list) if rows_dicts else pd.DataFrame(columns=cols_list)
+        df_out.to_csv(local_file, index=False)
+
+def write_latest_feed_tab(feed_rows):
+    _overwrite_small_tab("latest_feed", LATEST_FEED_COLS, feed_rows, LATEST_FEED_FILE)
+    _FEED_CACHE["ts"] = 0.0
+    _FEED_CACHE["df"] = None
+
+def write_category_stats_tab(stats_rows):
+    _overwrite_small_tab("category_stats", CAT_STATS_COLS, stats_rows, CAT_STATS_FILE)
+    _STATS_CACHE["ts"] = 0.0
+    _STATS_CACHE["df"] = None
+
+def _load_small_tab_cached(tab_name, cols_list, local_file, cache_obj, force_refresh=False):
+    now_s = time.time()
+    if not force_refresh and cache_obj["df"] is not None and (now_s - cache_obj["ts"]) < READ_CACHE_TTL:
+        return cache_obj["df"].copy()
+
+    is_gs, _ = get_storage_status()
+    if is_gs:
+        try:
+            ws = _open_named_worksheet(tab_name, cols_list, default_rows=50)
+            vals = _gsheet_retry(lambda: ws.get_all_values())
+            if len(vals) <= 1:
+                res_df = pd.DataFrame(columns=cols_list)
+            else:
+                headers = [str(h).strip() for h in vals[0]]
+                hlen = len(headers)
+                padded = [(r + [""] * (hlen - len(r)))[:hlen] for r in vals[1:]]
+                raw = pd.DataFrame(padded, columns=headers)
+                for c in cols_list:
+                    if c not in raw.columns:
+                        raw[c] = ""
+                res_df = raw[cols_list].copy()
+        except Exception:
+            res_df = pd.DataFrame(columns=cols_list)
+    else:
+        if os.path.exists(local_file):
+            try:
+                res_df = pd.read_csv(local_file, dtype=str, keep_default_na=False)
+            except Exception:
+                res_df = pd.DataFrame(columns=cols_list)
+        else:
+            res_df = pd.DataFrame(columns=cols_list)
+
+    cache_obj["ts"] = now_s
+    cache_obj["df"] = res_df
+    return res_df.copy()
+
+def load_latest_feed(force_refresh=False):
+    return _load_small_tab_cached("latest_feed", LATEST_FEED_COLS, LATEST_FEED_FILE, _FEED_CACHE, force_refresh=force_refresh)
+
+def load_category_stats(force_refresh=False):
+    return _load_small_tab_cached("category_stats", CAT_STATS_COLS, CAT_STATS_FILE, _STATS_CACHE, force_refresh=force_refresh)
+
 def _append_rows_gsheet(new_df):
     ws = _open_worksheet()
     headers, data_rows = _ensure_headers(ws, COLS)
@@ -299,7 +384,6 @@ def _append_rows_gsheet(new_df):
         _gsheet_retry(lambda: ws.add_rows(needed_rows - ws.row_count + 50))
     _gsheet_retry(lambda: ws.append_rows(rows_to_append, value_input_option="RAW"))
     _clear_read_cache()
-
 def preview_merge_restore(uploaded_df):
     if uploaded_df is None or uploaded_df.empty:
         return False, "اپ لوڈ کی گئی فائل خالی ہے۔", {}
@@ -531,7 +615,6 @@ def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
         merged = new_df if df.empty else pd.concat([df, new_df], ignore_index=True)
         _save_local(merged)
     return len(new_rows), skipped_invalid
-
 def refresh_open_trades(source_filter=None):
     is_gs, _ = get_storage_status()
     df = load(force_refresh=True)
@@ -748,4 +831,3 @@ def remove_already_archived_from_main(keep_days=7):
 
     _clear_read_cache()
     return True, f"تصدیق شدہ {len(del_indices)} آرکائیو قطاریں مرکزی شیٹ سے ہٹا دی گئیں۔"
-
