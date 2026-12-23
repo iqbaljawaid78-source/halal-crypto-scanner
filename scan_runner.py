@@ -84,12 +84,19 @@ def _log_scan_batches(
             src_label = "feed" if bucket == "feed" else "feed_rest"
             batch_items.append((fr, src_label))
 
-    logged_count, skipped_invalid = 0, 0
+    batch_stats = {
+        "logged_total": 0,
+        "skipped_invalid": 0,
+        "skipped_cooldown": 0,
+        "by_source": {"actionable": 0, "shadow": 0, "CTRL": 0, "feed": 0, "feed_rest": 0},
+    }
     if batch_items:
-        logged_count, skipped_invalid = ps.add_trades_batch(
+        batch_stats = ps.add_trades_batch_detailed(
             batch_items, capital, fee_pct, override_used=override_used, scan_id=scan_id
         )
-    return actionable_list, logged_count, skipped_invalid, ranked_all, funnel
+    logged_count = batch_stats["logged_total"]
+    skipped_invalid = batch_stats["skipped_invalid"]
+    return actionable_list, logged_count, skipped_invalid, ranked_all, funnel, batch_stats
 
 def run_watchlist_scan(
     coins_list,
@@ -163,7 +170,7 @@ def run_watchlist_scan(
         reverse=True,
     )
 
-    act_list, logged_count, skipped_invalid, ranked_all, funnel = _log_scan_batches(
+    act_list, logged_count, skipped_invalid, ranked_all, funnel, batch_stats = _log_scan_batches(
         live_results,
         scan_id=scan_id,
         scan_time_iso=scan_time_iso,
@@ -218,6 +225,7 @@ def run_watchlist_scan(
         "actionable_list": act_list,
         "logged_count": logged_count,
         "skipped_invalid": skipped_invalid,
+        "batch_stats": batch_stats,
         "ranked_all": ranked_all,
         "funnel": funnel,
     }
