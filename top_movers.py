@@ -1,19 +1,23 @@
 import streamlit as st
 import requests
 import pandas as pd
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from cache_shim import cache_data
 from helpers import fmt_price
 import paper_store as ps
 
-def enrich_movers(df, exchange_name="Binance"):
-    import movers_enrich as _me
-    fn = getattr(_me, "enrich_movers", getattr(_me, "enrich_top_movers", getattr(_me, "enrich", None)))
-    if not callable(fn):
-        return df
+def _enrich_one_row(row_dict, exchange_name="Binance"):
     try:
-        return fn(df, exchange_name)
-    except TypeError:
-        return fn(df)
+        import movers_enrich as _me
+        fn = getattr(_me, "enrich", getattr(_me, "enrich_movers", getattr(_me, "enrich_top_movers", None)))
+        if callable(fn):
+            try:
+                return fn(row_dict, exchange_name)
+            except TypeError:
+                return fn(row_dict)
+    except Exception:
+        pass
+    return row_dict
 
 session = requests.Session()
 session.headers.update({"User-Agent": "Mozilla/5.0"})
@@ -182,7 +186,19 @@ def _build_top_movers_df(watchlist_coins, exchange_name, last_signals):
 
     if not rows:
         return pd.DataFrame()
-    return enrich_movers(pd.DataFrame(rows), exchange_name=exchange_name)
+
+    base_df = pd.DataFrame(rows)
+    top_gain = base_df[base_df["pct_24h"] > 0].sort_values(by="pct_24h", ascending=False).head(15)
+    top_loss = base_df[base_df["pct_24h"] < 0].sort_values(by="pct_24h", ascending=True).head(15)
+    target_rows = pd.concat([top_gain, top_loss]).drop_duplicates(subset=["symbol"]).to_dict("records")
+
+    enriched_rows = []
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        futs = [ex.submit(_enrich_one_row, rd, exchange_name) for rd in target_rows]
+        for f in as_completed(futs):
+            enriched_rows.append(f.result())
+
+    return pd.DataFrame(enriched_rows) if enriched_rows else pd.DataFrame()
 
 def _render_mover_table_and_actions(df_sub, mode_key, exchange_name, capital, fee_pct, t1_net, t2_net, btc_bearish, allow_risky, btc_tier="UNKNOWN"):
     if df_sub.empty:
