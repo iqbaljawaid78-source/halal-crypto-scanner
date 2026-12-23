@@ -1,11 +1,96 @@
 import math
+import requests
 from datetime import datetime, timezone
 import pandas as pd
 import numpy as np
 import relative_strength as rs
 from market_health import normalize_1h
-from top_movers import fetch_24h_tickers, _enrich_one_row
+from cache_shim import cache_data
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+_fb_session = requests.Session()
+_fb_session.headers.update({"User-Agent": "Mozilla/5.0"})
+
+@cache_data(ttl=120)
+def _fetch_24h_tickers_headless(exchange_name):
+    if exchange_name == "Binance":
+        u = "https://data-api." + "binance.vision" + "/api/v3/ticker/24hr"
+        try:
+            r = _fb_session.get(u, timeout=6)
+            if r.status_code == 200:
+                out = {}
+                for item in r.json():
+                    sym = str(item.get("symbol", ""))
+                    if sym.endswith("USDT"):
+                        base = sym[:-4]
+                        try:
+                            out[base] = {
+                                "price": float(item.get("lastPrice", 0)),
+                                "pct_24h": float(item.get("priceChangePercent", 0)),
+                                "q_vol": float(item.get("quoteVolume", 0)),
+                            }
+                        except (ValueError, TypeError):
+                            pass
+                return out
+        except Exception:
+            return {}
+    elif exchange_name == "KuCoin":
+        u = "https://api." + "kucoin" + ".com/api/v1/market/allTickers"
+        try:
+            r = _fb_session.get(u, timeout=6)
+            if r.status_code == 200:
+                tickers = r.json().get("data", {}).get("ticker", [])
+                out = {}
+                for t in tickers:
+                    sym = str(t.get("symbol", ""))
+                    if sym.endswith("-USDT"):
+                        base = sym[:-5]
+                        try:
+                            out[base] = {
+                                "price": float(t.get("last", 0)),
+                                "pct_24h": float(t.get("changeRate", 0)) * 100.0,
+                                "q_vol": float(t.get("volValue", 0)),
+                            }
+                        except (ValueError, TypeError):
+                            pass
+                return out
+        except Exception:
+            return {}
+    elif exchange_name == "MEXC":
+        u = "https://api." + "mexc" + ".com/api/v3/ticker/24hr"
+        try:
+            r = _fb_session.get(u, timeout=6)
+            if r.status_code == 200:
+                out = {}
+                for item in r.json():
+                    sym = str(item.get("symbol", ""))
+                    if sym.endswith("USDT"):
+                        base = sym[:-4]
+                        try:
+                            out[base] = {
+                                "price": float(item.get("lastPrice", 0)),
+                                "pct_24h": float(item.get("priceChangePercent", 0)),
+                                "q_vol": float(item.get("quoteVolume", 0)),
+                            }
+                        except (ValueError, TypeError):
+                            pass
+                return out
+        except Exception:
+            return {}
+    return {}
+
+def _enrich_mover_headless(row_dict, exchange_name="Binance"):
+    try:
+        import movers_enrich as _me
+        fn = getattr(_me, "enrich", getattr(_me, "enrich_movers", getattr(_me, "enrich_top_movers", None)))
+        if callable(fn):
+            try:
+                return fn(row_dict, exchange_name)
+            except TypeError:
+                return fn(row_dict)
+    except Exception:
+        pass
+    return row_dict
 
 FEED_RANK_CONFIG = {
     "DATA_REORDER_ENABLED": False,
@@ -130,7 +215,7 @@ def build_ranked_candidates(
     )
 
     tm_pool = []
-    tickers = fetch_24h_tickers(exchange)
+    tickers = _fetch_24h_tickers_headless(exchange)
     if tickers and watchlist_coins:
         cand_rows = []
         for c in watchlist_coins:
@@ -149,7 +234,7 @@ def build_ranked_candidates(
             cand_rows.append(rd)
         cand_rows.sort(key=lambda x: _fval(x.get("pct_24h"), 0.0), reverse=True)
         with ThreadPoolExecutor(max_workers=8) as ex:
-            futs = [ex.submit(_enrich_one_row, rd, exchange) for rd in cand_rows[:12]]
+            futs = [ex.submit(_enrich_mover_headless, rd, exchange) for rd in cand_rows[:12]]
             for f in as_completed(futs):
                 enr = f.result()
                 fl = str(enr.get("flags", "")).lower()
