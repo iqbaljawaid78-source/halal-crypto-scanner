@@ -155,6 +155,24 @@ def _fval(val, default=0.0):
     except Exception:
         return default
 
+def _prep_1h_frame(df1h):
+    if df1h is None or df1h.empty:
+        return None
+    d = df1h.copy()
+    if not isinstance(d.index, pd.DatetimeIndex):
+        if "open_time" in d.columns:
+            ts = pd.to_numeric(d["open_time"], errors="coerce")
+            unit = "ms" if ts.dropna().median() > 1e11 else "s"
+            d.index = pd.to_datetime(ts, unit=unit, utc=True)
+        else:
+            d.index = pd.to_datetime(d.index, utc=True)
+    elif d.index.tz is None:
+        d.index = d.index.tz_localize("UTC")
+    else:
+        d.index = d.index.tz_convert("UTC")
+    d = d[~d.index.duplicated(keep="last")].sort_index()
+    return normalize_1h(d)
+
 def build_ranked_candidates(
     live_results,
     btc_1h_df,
@@ -228,12 +246,12 @@ def build_ranked_candidates(
 
     rs_pool = []
     if btc_1h_df is not None and len(btc_1h_df) >= 61:
-        btc_closed = normalize_1h(btc_1h_df.iloc[:-1])
+        btc_closed = _prep_1h_frame(btc_1h_df.iloc[:-1])
         coin_frames = {}
         for r in live_results:
             h1_raw = r.get("h1_closed")
             if h1_raw is not None and len(h1_raw) >= 60:
-                norm_c = normalize_1h(h1_raw)
+                norm_c = _prep_1h_frame(h1_raw)
                 if norm_c is not None and len(norm_c) >= 60:
                     coin_frames[r["symbol"]] = norm_c
         rs_raw = rs.scan(coin_frames, btc_closed)
