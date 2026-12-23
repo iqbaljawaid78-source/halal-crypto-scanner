@@ -89,6 +89,7 @@ def step_refresh():
         traceback.print_exc()
         _save_state({"refresh_ok": False, "refresh_reason": f"Exception: {exc}"})
         return 1
+
 def step_scan():
     t0 = time.time()
     ok, status = ps.get_storage_status()
@@ -128,6 +129,9 @@ def step_scan():
         act_cnt = len(scan_out["actionable_list"])
         log_cnt = scan_out["logged_count"]
         skipped_cnt = scan_out.get("skipped_invalid", 0)
+        b_stats = scan_out.get("batch_stats", {})
+        by_src = b_stats.get("by_source", {})
+        skip_cd = b_stats.get("skipped_cooldown", 0)
         btc_t = scan_out["btc_tier"]
         sid = scan_out["scan_id"]
         now_iso = scan_out.get("scan_time_iso") or datetime.now(timezone.utc).isoformat()
@@ -136,6 +140,12 @@ def step_scan():
             f"Step B Scan: scan_id={sid} | scan_source=cron | BTC_Tier={btc_t} | "
             f"Live={live_cnt} | Failed={failed_cnt} ({fail_rate:.1f}%) | "
             f"Actionable={act_cnt} | NewRowsLogged={log_cnt} | SkippedInvalidRows={skipped_cnt} | ScanTime={scan_out['elapsed']}s"
+        )
+        print(
+            f"NewRowsLogged Breakdown -> actionable={by_src.get('actionable', 0)} | "
+            f"shadow={by_src.get('shadow', 0)} | CTRL={by_src.get('CTRL', 0)} | "
+            f"feed={by_src.get('feed', 0)} | feed_rest={by_src.get('feed_rest', 0)} | "
+            f"skipped_cooldown={skip_cd}"
         )
 
         if skipped_cnt > 0:
@@ -224,18 +234,22 @@ def step_summary():
     tot_sec = round(float(st.get("refresh_sec", 0.0)) + float(st.get("scan_sec", 0.0)), 2)
     billed_mins = max(1, math.ceil(tot_sec / 60.0))
 
-    print("========== CRON FINAL SUMMARY ==========")
-    print(f"Step A (Refresh Open Trades): {'PASS' if ref_ok else 'FAIL'} ({st.get('refresh_reason', 'did not run')})")
-    print(f"Step B (Headless Scan & Feed): {'PASS' if scn_ok else 'FAIL'} ({st.get('scan_reason', 'did not run')})")
-    print(f"TOTAL SCRIPT RUNTIME: {tot_sec}s (est. script billed minutes: {billed_mins})")
-
+    lines = [
+        "========== CRON FINAL SUMMARY ==========",
+        f"Step A (Refresh Open Trades): {'PASS' if ref_ok else 'FAIL'} ({st.get('refresh_reason', 'did not run')})",
+        f"Step B (Headless Scan & Feed): {'PASS' if scn_ok else 'FAIL'} ({st.get('scan_reason', 'did not run')})",
+        f"TOTAL SCRIPT RUNTIME: {tot_sec}s (est. script billed minutes: {billed_mins})",
+    ]
     if tot_sec > 120.0:
-        print(f"ERROR: Runtime {tot_sec}s exceeded 120s (2-minute) limit.")
+        lines.append(f"ERROR: Runtime {tot_sec}s exceeded 120s (2-minute) limit.")
+        print("\n".join(lines), flush=True)
         return 1
     if not ref_ok or not scn_ok:
-        print("ERROR: One or more independent steps failed. Marking workflow run RED.")
+        lines.append("ERROR: One or more independent steps failed. Marking workflow run RED.")
+        print("\n".join(lines), flush=True)
         return 1
-    print("SUCCESS: All cron steps passed.")
+    lines.append("SUCCESS: All cron steps passed.")
+    print("\n".join(lines), flush=True)
     return 0
 
 if __name__ == "__main__":
