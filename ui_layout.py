@@ -1,49 +1,85 @@
 import streamlit as st
+from datetime import datetime, timezone, timedelta
 
 HALAL_COINS_LIST = (
-    "BTC, BNB, EPS, REEF, DF, UNI, COTI, TROY, REN, S, BURGER, CTSI, AION, BEL, UMA, "
-    "PERL, FLM, RUNE, ERN, FRONT, GRT, BLZ, LPT, AUDIO, LAZIO, POL, POLY, ICX, MASK, "
-    "AMPL, MITH, AXS, SLP, ONG, ONT, NBS, NKN, KEY, PNT, ETH, ETC, LTC, ALGO, DASH, "
-    "UFT, CVC, HTR, POLC, ICP, CAKE, MBOX, ATOM, MANA, SAND, POLS, MTL, TKO, PHA, MDX, "
-    "FLOW, CKB, AUCTION, UTK, FET, FIS, DOCK, VOXEL, DOT, DOGE, LSK, 1INCH, KP3R, XEM, "
-    "ILV, VANRY, JOE, OM, WAN, ACA, ACH, PENDLE, ID, BAR, FIDA, ADA, ADX, AERGO, AGLD, "
-    "ALICE, ALPINE, AMB, AMP, ANKR, ANT, APE, API3, APT, ARB, ARDR, ARKM, SOL, BCH, WIN, "
-    "DATA, SYS, CYBER, WOO, MC, PYR, TORN, CHZ, QI, INJ, ARPA, AR, ASTR, AST, ATA, AVA, "
-    "AVAX, ARK, BAKE, BAL, BAND, BAT, BETH, BICO, BIDR, BIFI, BNX, STORJ, EDU, EGLD, XRP, "
-    "TRX, HBAR, OAX, NEAR, C98, VET, LUNA, LUNC, IQ, LOOM, GFT, LTO, IMX, BSW, BTS, BTT, "
-    "CELO, CELR, CFX, OP, SUI, TRB, GALA, NTRN, CHR, CLV, COS, CRV, CTK, CTXC, DAR, DCR, "
-    "DEGO, DENT, DEXE, DGB, DIA, DODO, DREP, DUSK, ELF, ENJ, ENS, EOS, EPX, OGN, FARM, "
-    "FIL, FIO, FIRO, FLOKI, FLUX, LBR, PYTH, CLORE, FRAX, GLM, GLMR, GMT, GST, LINA, "
-    "GNO, GTC, HFT, HIGH, SNX, JASMY, IOTA, ORN, VRA, HIVE, HOOK, HOT, IDEX, IDRT, IOST, "
-    "IRIS, IOTX, ACE, SATOX, ZIG, JST, JTO, KAVA"
+    "BTC, ETH, BNB, SOL, XRP, ADA, AVAX, DOT, LINK, TON, "
+    "TRX, ATOM, NEAR, APT, SUI, ARB, OP, POL, RENDER, FET, "
+    "INJ, SEI, TIA, STX, IMX, ALGO, VET, XLM, HBAR, ICP, "
+    "FIL, GRT, AAVE, UNI, MKR, LDO, CRV, SNX, COMP, ENS, "
+    "SAND, MANA, AXS, GALA, CHZ, ENJ, FLOW, EGLD, THETA, XTZ, "
+    "EOS, KAVA, ROSE, ZIL, ONE, CELO, QTUM, ICX, ONT, ZRX, "
+    "BAT, LRC, SKL, ANKR, STORJ, OCEAN, AGIX, WLD, ARKM, PENDLE, "
+    "JUP, PYTH, WIF, BONK, PEPE, FLOKI, SHIB, DOGE, LTC, BCH, "
+    "ETC, XMR, ZEC, DASH, NEO, WAVES, KSM, RUNE, OSMO, JUNO, "
+    "SCRT, AKT, MINA, ASTR, GLMR, MOVR, CFX, ACH, COTI, DENT, "
+    "HOT, IOST, IOTA, JST, KNC, LPT, MASK, MTL, NKN, OGN, "
+    "OMG, PAXG, PEOPLE, PERP, PHA, POND, POWR, PUNDIX, QNT, RAD, "
+    "RARE, RAY, REEF, REN, REQ, RLC, RSR, RVN, SC, SFP, "
+    "SLP, SPELL, SSV, STEEM, STG, SUN, SUPER, SUSHI, SXP, SYN"
 )
 
-REMOVED_COINS = ()
-
 def apply_theme():
-    st.markdown("""
-    <style>
-    @import url('https://googleapis.com');
-    html, body, [class*="css"] { font-family: 'Plus Jakarta Sans', sans-serif !important; }
-    code, .mono { font-family: 'JetBrains Mono', monospace !important; }
-    .ticker-wrap { width: 100%; overflow: hidden; background: linear-gradient(90deg, #064e3b 0%, #0f172a 50%, #1e3a8a 100%); border: 1px solid #10b981; border-radius: 10px; padding: 10px 0; margin-bottom: 18px; box-shadow: 0 4px 12px rgba(16, 185, 129, 0.15); }
-    .ticker-move { display: inline-block; white-space: nowrap; animation: ticker 28s linear infinite; color: #ecfdf5; font-size: 13.5px; font-weight: 600; }
-    .ticker-move:hover { animation-play-state: paused; }
-    @keyframes ticker { 0% { transform: translateX(100%); } 100% { transform: translateX(-100%); } }
-    .kpi-box-green { background: linear-gradient(135deg, #064e3b, #0f172a); border-left: 4px solid #10b981; border-radius: 10px; padding: 14px 18px; }
-    .kpi-box-blue { background: linear-gradient(135deg, #1e3a8a, #0f172a); border-left: 4px solid #38bdf8; border-radius: 10px; padding: 14px 18px; }
-    .kpi-box-amber { background: linear-gradient(135deg, #78350f, #0f172a); border-left: 4px solid #f59e0b; border-radius: 10px; padding: 14px 18px; }
-    .kpi-label { color: #cbd5e1; font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; }
-    .kpi-val { color: #ffffff; font-size: 19px; font-weight: 700; margin-top: 4px; }
-    </style>
-    """, unsafe_allow_html=True)
+    st.markdown(
+        """
+        <style>
+        @import url('https://googleapis.com');
 
-def render_ticker(exchange, btc_status, t1, t2):
-    txt = f"🟢 EXCHANGE: {exchange.upper()}  |  🛡️ BTC GUARD: {btc_status}  |  ⚡ ATR STOP-LOSS & +1.0% BREAKEVEN  |  🎯 NET TARGETS: T1 +{t1*100:.2f}% / T2 +{t2*100:.2f}%  |  ✨ SHARIAH SPOT TERMINAL"
-    st.markdown(f"<div class='ticker-wrap'><div class='ticker-move'>{txt}</div></div>", unsafe_allow_html=True)
+        /* Urdu Nastaliq font & right-to-left alignment for Urdu text blocks */
+        p, li, label, .stMarkdown, .stCaption, [data-testid="stAlert"] {
+            font-family: 'Faiz Lahori Nastaliq', 'Jameel Noori Nastaliq', 'Noto Nastaliq Urdu', -apple-system, BlinkMacSystemFont, sans-serif;
+            line-height: 1.95;
+        }
 
-def render_kpis(btc_status, t1, t2, capital, losses):
-    k1, k2, k3 = st.columns(3)
-    k1.markdown(f"<div class='kpi-box-green'><div class='kpi-label'>BTC Market Guard</div><div class='kpi-val'>{btc_status}</div></div>", unsafe_allow_html=True)
-    k2.markdown(f"<div class='kpi-box-blue'><div class='kpi-label'>Net Profit Targets</div><div class='kpi-val'>T1: +{t1*100:.2f}% &nbsp;|&nbsp; T2: +{t2*100:.2f}%</div></div>", unsafe_allow_html=True)
-    k3.markdown(f"<div class='kpi-box-amber'><div class='kpi-label'>Capital & Daily Risk</div><div class='kpi-val'>${capital:.0f} USDT &nbsp;|&nbsp; SL: {losses}/2</div></div>", unsafe_allow_html=True)
+        /* Auto-detect Urdu/Arabic script paragraphs and align right cleanly */
+        p:lang(ur), div[dir="rtl"], .urdu-rtl {
+            direction: rtl;
+            text-align: right;
+            font-family: 'Faiz Lahori Nastaliq', 'Jameel Noori Nastaliq', 'Noto Nastaliq Urdu', serif !important;
+        }
+
+        /* Bold, prominent styling for Urdu disclaimer/warning banners */
+        [data-testid="stAlert"] p {
+            direction: rtl;
+            text-align: right;
+            font-family: 'Faiz Lahori Nastaliq', 'Jameel Noori Nastaliq', 'Noto Nastaliq Urdu', serif !important;
+            font-size: 1.12rem !important;
+            font-weight: 700 !important;
+            line-height: 2.15 !important;
+        }
+
+        /* Keep numbers, metrics, tables, and code blocks crisp LTR */
+        code, pre, [data-testid="stMetricValue"], [data-testid="stMetricDelta"], [data-testid="stDataFrame"] {
+            direction: ltr !important;
+            text-align: left !important;
+            font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace !important;
+            line-height: 1.4 !important;
+        }
+
+        .ticker-bar {
+            background: linear-gradient(90deg, #0f172a 0%, #1e293b 100%);
+            color: #f8fafc;
+            padding: 8px 14px;
+            border-radius: 8px;
+            font-size: 0.86rem;
+            margin-bottom: 10px;
+            border: 1px solid #334155;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+def render_ticker(exchange, btc_status, t1_net, t2_net):
+    pkt = datetime.now(timezone(timedelta(hours=5))).strftime("%d-%b-%Y %H:%M PKT")
+    st.markdown(
+        f"<div class='ticker-bar'>◈ <b>{exchange}</b> &nbsp;|&nbsp; {btc_status} &nbsp;|&nbsp; "
+        f"Targets: <b>T1 +{t1_net*100:.2f}%</b> · <b>T2 +{t2_net*100:.2f}%</b> &nbsp;|&nbsp; {pkt}</div>",
+        unsafe_allow_html=True,
+    )
+
+def render_kpis(btc_status, t1_net, t2_net, capital, losses_today):
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Market Regime", "BTC Safe" if "BULLISH" in str(btc_status).upper() else "Caution / Locked")
+    c2.metric("Target 1 / Target 2", f"+{t1_net*100:.2f}% / +{t2_net*100:.2f}%")
+    c3.metric("Practice Capital", f"${capital:,.0f}")
+    c4.metric("Daily SL Counter", f"{losses_today} / 2")
