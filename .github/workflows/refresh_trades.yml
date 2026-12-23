@@ -2,7 +2,7 @@ name: Hourly Headless Scan & Trade Refresh
 
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "17,47 * * * *"
   workflow_dispatch:
 
 concurrency:
@@ -27,135 +27,27 @@ jobs:
       - name: Install minimal dependencies
         run: pip install -r requirements-actions.txt
 
-      - name: Run open-trade refresh, hourly headless scan, and write latest_feed / category_stats
+      - name: Compile headless modules & run offline Step 1 tests
+        run: |
+          python -m py_compile cache_shim.py engine.py paper_engine.py paper_store.py market_health.py relative_strength.py momentum_guard.py movers_enrich.py scan_runner.py feed_builder.py test_feed_step1.py .github/scripts/run_cron.py
+          python test_feed_step1.py
+
+      - name: Step A - Refresh Open Paper Trades
+        if: always()
+        continue-on-error: true
         env:
           GSHEET_URL: ${{ secrets.GSHEET_URL }}
           GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-        run: |
-          python - << 'EOF'
-          import ast
-          import math
-          import sys
-          import time
-          from datetime import datetime, timezone
-          import paper_store as ps
-          from scan_runner import run_watchlist_scan
-          from feed_builder import build_ranked_candidates, compute_category_stats
+        run: python .github/scripts/run_cron.py --step refresh
 
-          def load_watchlist_without_streamlit():
-              with open("ui_layout.py", "r", encoding="utf-8") as f:
-                  tree = ast.parse(f.read(), filename="ui_layout.py")
-              for node in tree.body:
-                  if isinstance(node, ast.Assign):
-                      for target in node.targets:
-                          if isinstance(target, ast.Name) and target.id == "HALAL_COINS_LIST":
-                              return ast.literal_eval(node.value)
-              raise RuntimeError("HALAL_COINS_LIST not found in ui_layout.py")
+      - name: Step B - Hourly Headless Scan & Write Feed Tabs
+        if: always()
+        continue-on-error: true
+        env:
+          GSHEET_URL: ${{ secrets.GSHEET_URL }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: python .github/scripts/run_cron.py --step scan
 
-          t0 = time.time()
-          ok, status = ps.get_storage_status()
-          print(f"Storage status: {status}")
-          if not ok:
-              print("ERROR: Storage is not Google Sheets. Failing workflow.")
-              sys.exit(1)
-
-          # 1. Refresh existing open trades
-          df_before = ps.load(force_refresh=True)
-          open_before = int((df_before["status"] == "OPEN").sum()) if not df_before.empty else 0
-          updated, errs = ps.refresh_open_trades()
-          print(f"Step 1 Refresh: {updated}/{open_before} open trades checked/updated.")
-          for e in errs:
-              print(f"Refresh note: {e}")
-          if open_before > 0 and updated == 0:
-              print("ERROR: Open trades exist but 0 were updated. Failing workflow.")
-              sys.exit(1)
-
-          # 2. Run hourly headless scan on Binance
-          raw_watchlist = load_watchlist_without_streamlit()
-          coins = [c.strip().upper() for c in raw_watchlist.split(",") if c.strip()]
-          scan_out = run_watchlist_scan(
-              coins_list=coins,
-              exchange="Binance",
-              total_fee=0.002,
-              t1_net=0.014,
-              t2_net=0.02,
-              capital=100.0,
-              override_used=False,
-              scan_source="cron",
-              max_workers=10,
-          )
-
-          live_cnt = len(scan_out["live_results"])
-          failed_cnt = len(scan_out["failed_list"])
-          attempted_cnt = live_cnt + failed_cnt
-          fail_rate = (failed_cnt / attempted_cnt * 100.0) if attempted_cnt > 0 else 100.0
-          act_cnt = len(scan_out["actionable_list"])
-          log_cnt = scan_out["logged_count"]
-          skipped_cnt = scan_out.get("skipped_invalid", 0)
-          btc_t = scan_out["btc_tier"]
-          sid = scan_out["scan_id"]
-
-          print(
-              f"Step 2 Scan: scan_id={sid} | scan_source=cron | BTC_Tier={btc_t} | "
-              f"Live={live_cnt} | Failed={failed_cnt} ({fail_rate:.1f}%) | "
-              f"Actionable={act_cnt} | NewRowsLogged={log_cnt} | SkippedInvalidRows={skipped_cnt} | ScanTime={scan_out['elapsed']}s"
-          )
-
-          if skipped_cnt > 0:
-              print(f"ERROR: {skipped_cnt} invalid trade rows were skipped. Failing workflow.")
-              sys.exit(1)
-
-          if live_cnt == 0 or fail_rate > 20.0:
-              print(f"ERROR: Feed failure rate too high ({fail_rate:.1f}% failed, live={live_cnt}). Failing workflow.")
-              sys.exit(1)
-
-          # 3. Build ranked candidates (RS + Top Movers included) and write latest_feed & category_stats
-          now_iso = datetime.now(timezone.utc).isoformat()
-          ranked_all = build_ranked_candidates(
-              live_results=scan_out["live_results"],
-              btc_1h_df=scan_out["btc_1h_df"],
-              btc_tier=btc_t,
-              exchange="Binance",
-              watchlist_coins=coins,
-              t1_net=0.014,
-              t2_net=0.02,
-              fee_pct=0.2,
-              scan_id=sid,
-              scan_time_iso=now_iso,
-          )
-          top_feed_rows = [
-              {
-                  "category": r["feed_category"],
-                  "coin": r["symbol"],
-                  "exchange": "Binance",
-                  "scan_id": sid,
-                  "scan_time": now_iso,
-                  "entry": r["entry"],
-                  "sl": r["sl"],
-                  "t1": r["t1"],
-                  "t2": r["t2"],
-                  "btc_tier": btc_t,
-                  "rank": r["feed_rank"],
-                  "flags": r["flags"],
-              }
-              for r in ranked_all
-              if r.get("feed_bucket") == "feed"
-          ]
-          ps.write_latest_feed_tab(top_feed_rows)
-
-          all_trades_df = ps.load(force_refresh=True)
-          stats_rows = compute_category_stats(all_trades_df, updated_at_iso=now_iso)
-          ps.write_category_stats_tab(stats_rows)
-
-          total_elapsed = round(time.time() - t0, 2)
-          billed_mins = max(1, math.ceil(total_elapsed / 60.0))
-          print(
-              f"Step 3 Feed Tabs: latest_feed_rows={len(top_feed_rows)} | "
-              f"category_stats_rows={len(stats_rows)}"
-          )
-          print(f"TOTAL RUNTIME: {total_elapsed}s (est. script billed minutes: {billed_mins})")
-
-          if total_elapsed > 120.0:
-              print(f"ERROR: Runtime {total_elapsed}s exceeded 120s (2-minute) limit. Failing workflow.")
-              sys.exit(1)
-          EOF
+      - name: Step C - Final Gatekeeper Summary
+        if: always()
+        run: python .github/scripts/run_cron.py --step summary
