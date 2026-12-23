@@ -92,6 +92,7 @@ def _enrich_mover_headless(row_dict, exchange_name="Binance"):
     except Exception:
         pass
     return row_dict
+
 FEED_RANK_CONFIG = {
     "DATA_REORDER_ENABLED": False,
     "MIN_SAMPLE_N": 30,
@@ -153,6 +154,7 @@ def _fval(val, default=0.0):
         return float(val)
     except Exception:
         return default
+
 def build_ranked_candidates(
     live_results,
     btc_1h_df,
@@ -227,11 +229,13 @@ def build_ranked_candidates(
     rs_pool = []
     if btc_1h_df is not None and len(btc_1h_df) >= 61:
         btc_closed = normalize_1h(btc_1h_df.iloc[:-1])
-        coin_frames = {
-            r["symbol"]: r["h1_closed"]
-            for r in live_results
-            if "h1_closed" in r and len(r["h1_closed"]) >= 60
-        }
+        coin_frames = {}
+        for r in live_results:
+            h1_raw = r.get("h1_closed")
+            if h1_raw is not None and len(h1_raw) >= 60:
+                norm_c = normalize_1h(h1_raw)
+                if norm_c is not None and len(norm_c) >= 60:
+                    coin_frames[r["symbol"]] = norm_c
         rs_raw = rs.scan(coin_frames, btc_closed)
         funnel["RS"]["eligible"] = len(rs_raw)
         for item in rs_raw:
@@ -239,18 +243,20 @@ def build_ranked_candidates(
             base_sig = sig_map.get(sym)
             if not base_sig:
                 continue
-            if int(base_sig.get("score", 0)) < 4:
-                blockers["score<4"] += 1
+            if int(item.get("score", 0)) < 4:
+                blockers["rs_score<4"] += 1
                 continue
             if tier_u != "BULLISH" and not base_sig.get("bearish_smart_ok"):
                 blockers["bearish_smart_filter"] += 1
                 continue
             merged = dict(base_sig)
-            merged["rs_excess_pct"] = _fval(item.get("rs_excess_pct"), 0.0)
+            merged["rs_score"] = int(item.get("score", 0))
+            merged["rs_excess_pct"] = _fval(item.get("rs24"), 0.0)
+            merged["rs_6h_pct"] = _fval(item.get("rs6"), 0.0)
             rs_pool.append(merged)
     funnel["RS"]["passed"] = len(rs_pool)
     rs_pool.sort(
-        key=lambda x: (_fval(x.get("rs_excess_pct"), 0.0), _fval(x.get("vol_ratio_1h"), 0.0)),
+        key=lambda x: (int(x.get("rs_score", 0)), _fval(x.get("rs_excess_pct"), 0.0), _fval(x.get("vol_ratio_1h"), 0.0)),
         reverse=True,
     )
 
@@ -328,6 +334,7 @@ def build_ranked_candidates(
         funnel["top_blocker"] = f"{top_b_name} (removed {top_b_cnt} candidates)"
 
     return out_rows, funnel
+
 def _utc_6h_block(ts_str):
     try:
         dt = datetime.fromisoformat(str(ts_str).strip())
