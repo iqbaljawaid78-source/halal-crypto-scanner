@@ -4,12 +4,11 @@ import pandas as pd
 from cache_shim import cache_data
 from helpers import fmt_price
 import paper_store as ps
-import movers_enrich as _me
 
-enrich_movers = getattr(
-    _me, "enrich_movers",
-    getattr(_me, "enrich_top_movers", getattr(_me, "enrich", lambda df, **kw: df))
-)
+def enrich_movers(df, **kw):
+    import movers_enrich as _me
+    fn = getattr(_me, "enrich_movers", getattr(_me, "enrich_top_movers", getattr(_me, "enrich", None)))
+    return fn(df, **kw) if callable(fn) else df
 
 session = requests.Session()
 session.headers.update({"User-Agent": "Mozilla/5.0"})
@@ -97,7 +96,6 @@ def fetch_1h_health_and_rsi(symbol, exchange_name="Binance"):
     return round(pct_1h, 2), round(pct_24h, 2), round(float(rsi1), 1)
 
 def _build_mover_sig(row, exchange_name, btc_bearish, fee_pct, t1_net, t2_net, btc_tier="UNKNOWN"):
-    _build_top_trade_sig = _build_mover_sig
     ep = float(row.get("entry") or row.get("price") or 0.0)
     sl_p = float(row.get("sl") or 0.0)
     if sl_p <= 0 or sl_p >= ep:
@@ -137,6 +135,8 @@ def _build_mover_sig(row, exchange_name, btc_bearish, fee_pct, t1_net, t2_net, b
         "atr1h_pct": row.get("atr1h_pct", ""),
         "model_version": row.get("model_version", "v3-20261219"),
     }
+
+_build_top_trade_sig = _build_mover_sig
 def _build_top_movers_df(watchlist_coins, exchange_name, last_signals):
     tickers = fetch_24h_tickers(exchange_name)
     if not tickers:
