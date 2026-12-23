@@ -24,27 +24,22 @@ def apply_theme():
         <style>
         @import url('https://googleapis.com');
 
-        /* Urdu Nastaliq font & right-to-left alignment for Urdu text blocks */
-        p, li, label, .stMarkdown, .stCaption, [data-testid="stAlert"] {
-            font-family: 'Faiz Lahori Nastaliq', 'Jameel Noori Nastaliq', 'Noto Nastaliq Urdu', -apple-system, BlinkMacSystemFont, sans-serif;
-            line-height: 1.95;
+        /* Faiz Lahori / Jameel Noori / Noto Nastaliq Urdu + automatic RTL per paragraph */
+        p, li, label, .stMarkdown, [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p, [data-testid="stAlert"] {
+            font-family: 'Faiz Lahori Nastaliq', 'Jameel Noori Nastaliq', 'Noto Nastaliq Urdu', -apple-system, BlinkMacSystemFont, sans-serif !important;
+            unicode-bidi: plaintext !important;
+            text-align: start !important;
+            line-height: 2.05 !important;
         }
 
-        /* Auto-detect Urdu/Arabic script paragraphs and align right cleanly */
-        p:lang(ur), div[dir="rtl"], .urdu-rtl {
-            direction: rtl;
-            text-align: right;
-            font-family: 'Faiz Lahori Nastaliq', 'Jameel Noori Nastaliq', 'Noto Nastaliq Urdu', serif !important;
-        }
-
-        /* Bold, prominent styling for Urdu disclaimer/warning banners */
+        /* Bold, prominent Nastaliq styling for Urdu warning & disclaimer alerts */
         [data-testid="stAlert"] p {
-            direction: rtl;
-            text-align: right;
             font-family: 'Faiz Lahori Nastaliq', 'Jameel Noori Nastaliq', 'Noto Nastaliq Urdu', serif !important;
-            font-size: 1.12rem !important;
+            unicode-bidi: plaintext !important;
+            text-align: start !important;
+            font-size: 1.15rem !important;
             font-weight: 700 !important;
-            line-height: 2.15 !important;
+            line-height: 2.25 !important;
         }
 
         /* Keep numbers, metrics, tables, and code blocks crisp LTR */
@@ -63,6 +58,8 @@ def apply_theme():
             font-size: 0.86rem;
             margin-bottom: 10px;
             border: 1px solid #334155;
+            direction: ltr;
+            text-align: left;
         }
         </style>
         """,
