@@ -1,21 +1,21 @@
 import streamlit as st
 import requests
 import pandas as pd
-from datetime import datetime, timezone
 from cache_shim import cache_data
 from helpers import fmt_price
+import paper_store as ps
 import movers_enrich as _me
+
 enrich_movers = getattr(
     _me, "enrich_movers",
     getattr(_me, "enrich_top_movers", getattr(_me, "enrich", lambda df, **kw: df))
 )
-import paper_store as ps
 
 session = requests.Session()
 session.headers.update({"User-Agent": "Mozilla/5.0"})
 
 @cache_data(ttl=120)
-def _fetch_24h_tickers(exchange_name):
+def fetch_24h_tickers(exchange_name):
     if exchange_name == "Binance":
         u = "https://data-api." + "binance.vision" + "/api/v3/ticker/24hr"
         try:
@@ -84,8 +84,60 @@ def _fetch_24h_tickers(exchange_name):
             return {}
 
     return {}
+
+def fetch_1h_health_and_rsi(symbol, exchange_name="Binance"):
+    from engine import get_klines, calc_indicators_closed
+    df1 = get_klines(symbol, "1h", exchange_name, 55)
+    if df1 is None or len(df1) < 25:
+        return None, None, None
+    c1, _, _, rsi1, _, _ = calc_indicators_closed(df1)
+    dfc = df1.iloc[:-1]
+    pct_1h = ((float(dfc["close"].iloc[-1]) / float(dfc["close"].iloc[-2])) - 1.0) * 100.0 if len(dfc) >= 2 else 0.0
+    pct_24h = ((float(dfc["close"].iloc[-1]) / float(dfc["close"].iloc[-25])) - 1.0) * 100.0 if len(dfc) >= 25 else pct_1h
+    return round(pct_1h, 2), round(pct_24h, 2), round(float(rsi1), 1)
+
+def _build_mover_sig(row, exchange_name, btc_bearish, fee_pct, t1_net, t2_net, btc_tier="UNKNOWN"):
+    ep = float(row.get("entry") or row.get("price") or 0.0)
+    sl_p = float(row.get("sl") or 0.0)
+    if sl_p <= 0 or sl_p >= ep:
+        sl_p = ep * 0.985
+    t1_p = float(row.get("t1") or 0.0)
+    if t1_p <= ep:
+        t1_p = ep * (1.0 + float(t1_net) + (float(fee_pct) / 100.0))
+    t2_p = float(row.get("t2") or 0.0)
+    if t2_p <= t1_p:
+        t2_p = ep * (1.0 + float(t2_net) + (float(fee_pct) / 100.0))
+    sc_n = int(row.get("score", 0))
+    resolved_tier = str(btc_tier or "").strip().upper()
+    if resolved_tier not in ("BULLISH", "TIER1_MILD", "TIER2_SEVERE", "TIER3_CRASH"):
+        resolved_tier = "TIER1_MILD" if btc_bearish else "BULLISH"
+    return {
+        "symbol": str(row.get("symbol", "")).strip().upper(),
+        "exchange": exchange_name,
+        "entry": ep,
+        "sl": sl_p,
+        "t1": t1_p,
+        "t2": t2_p,
+        "est_hours": row.get("est_hours", 4.0),
+        "est_hours_alt": row.get("est_hours_alt", 4.0),
+        "score_n": sc_n,
+        "score_pts": str(row.get("score_pts", "—")),
+        "tier": f"{sc_n}/5",
+        "btc_state": "BEARISH" if btc_bearish else "BULLISH",
+        "btc_tier": resolved_tier,
+        "vol_ratio": row.get("vol_ratio", ""),
+        "vol_ratio_1h": row.get("vol_ratio_1h", ""),
+        "vol_pct_1h": row.get("vol_pct_1h", ""),
+        "passed_filters": row.get("passed_filters", "no"),
+        "filter_reason": row.get("filter_reason", "top_mover"),
+        "flags": row.get("flags", ""),
+        "rsi_15m": row.get("rsi_15m", ""),
+        "adx_1h": row.get("adx_1h", ""),
+        "atr1h_pct": row.get("atr1h_pct", ""),
+        "model_version": row.get("model_version", "v3-20261219"),
+    }
 def _build_top_movers_df(watchlist_coins, exchange_name, last_signals):
-    tickers = _fetch_24h_tickers(exchange_name)
+    tickers = fetch_24h_tickers(exchange_name)
     if not tickers:
         return pd.DataFrame()
 
@@ -125,6 +177,7 @@ def _build_top_movers_df(watchlist_coins, exchange_name, last_signals):
     if not rows:
         return pd.DataFrame()
     return enrich_movers(pd.DataFrame(rows), exchange_name=exchange_name)
+
 def _render_mover_table_and_actions(df_sub, mode_key, exchange_name, capital, fee_pct, t1_net, t2_net, btc_bearish, allow_risky, btc_tier="UNKNOWN"):
     if df_sub.empty:
         st.info("اس کیٹیگری میں ابھی کوئی کوائن دستیاب نہیں۔")
@@ -163,44 +216,16 @@ def _render_mover_table_and_actions(df_sub, mode_key, exchange_name, capital, fe
     sel_coin = st.selectbox("کوائن منتخب کریں:", coin_choices, key=f"tm_sel_{mode_key}")
     sel_row = df_sub[df_sub["symbol"] == sel_coin].iloc[0]
 
-    entry_p = float(sel_row["entry"])
-    sl_p = float(sel_row["sl"]) if float(sel_row["sl"]) < entry_p else entry_p * 0.985
-    t1_p = float(sel_row["t1"]) if float(sel_row["t1"]) > entry_p else entry_p * (1 + t1_net + (fee_pct / 100.0))
-    t2_p = float(sel_row["t2"]) if float(sel_row["t2"]) > t1_p else entry_p * (1 + t2_net + (fee_pct / 100.0))
+    sig = _build_mover_sig(sel_row, exchange_name, btc_bearish, fee_pct, t1_net, t2_net, btc_tier=btc_tier)
 
     c1, c2 = st.columns([3, 1.2])
     with c1:
         st.caption(
             f"**{sel_coin}** · `{float(sel_row['pct_24h']):+.2f}%` · `{int(sel_row['score'])}/5` ({sel_row['score_pts']})  |  "
-            f"Buy `{fmt_price(entry_p)}` | SL `{fmt_price(sl_p)}` | T1 `{fmt_price(t1_p)}` | T2 `{fmt_price(t2_p)}`"
+            f"Buy `{fmt_price(sig['entry'])}` | SL `{fmt_price(sig['sl'])}` | T1 `{fmt_price(sig['t1'])}` | T2 `{fmt_price(sig['t2'])}`"
         )
     with c2:
         if st.button("▶ Start practice trade", key=f"tm_btn_{mode_key}", use_container_width=True):
-            sig = {
-                "symbol": sel_coin,
-                "exchange": exchange_name,
-                "entry": entry_p,
-                "sl": sl_p,
-                "t1": t1_p,
-                "t2": t2_p,
-                "est_hours": sel_row.get("est_hours", 4.0),
-                "est_hours_alt": sel_row.get("est_hours_alt", 4.0),
-                "score_n": int(sel_row.get("score", 0)),
-                "score_pts": str(sel_row.get("score_pts", "—")),
-                "tier": f"{int(sel_row.get('score', 0))}/5",
-                "btc_state": "BEARISH" if btc_bearish else "BULLISH",
-                "btc_tier": btc_tier,
-                "vol_ratio": sel_row.get("vol_ratio", ""),
-                "vol_ratio_1h": sel_row.get("vol_ratio_1h", ""),
-                "vol_pct_1h": sel_row.get("vol_pct_1h", ""),
-                "passed_filters": sel_row.get("passed_filters", "no"),
-                "filter_reason": sel_row.get("filter_reason", "top_mover"),
-                "flags": sel_row.get("flags", ""),
-                "rsi_15m": sel_row.get("rsi_15m", ""),
-                "adx_1h": sel_row.get("adx_1h", ""),
-                "atr1h_pct": sel_row.get("atr1h_pct", ""),
-                "model_version": sel_row.get("model_version", "v3-20261219"),
-            }
             ok, msg = ps.add_trade(sig, capital, fee_pct, override_used=btc_bearish, source="TOP")
             (st.success if ok else st.warning)(msg)
 
