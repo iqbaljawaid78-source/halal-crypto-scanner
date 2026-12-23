@@ -14,7 +14,7 @@ if ROOT_DIR not in sys.path:
 
 import paper_store as ps
 from scan_runner import run_watchlist_scan
-from feed_builder import build_ranked_candidates, compute_category_stats
+from feed_builder import compute_category_stats
 
 STATE_FILE = "/tmp/cron_step_state.json"
 
@@ -130,6 +130,7 @@ def step_scan():
         skipped_cnt = scan_out.get("skipped_invalid", 0)
         btc_t = scan_out["btc_tier"]
         sid = scan_out["scan_id"]
+        now_iso = scan_out.get("scan_time_iso") or datetime.now(timezone.utc).isoformat()
 
         print(
             f"Step B Scan: scan_id={sid} | scan_source=cron | BTC_Tier={btc_t} | "
@@ -153,19 +154,8 @@ def step_scan():
         feed_tabs_ok = True
         feed_tabs_err = ""
         try:
-            now_iso = datetime.now(timezone.utc).isoformat()
-            ranked_all, funnel = build_ranked_candidates(
-                live_results=scan_out["live_results"],
-                btc_1h_df=scan_out["btc_1h_df"],
-                btc_tier=btc_t,
-                exchange="Binance",
-                watchlist_coins=coins,
-                t1_net=0.014,
-                t2_net=0.02,
-                fee_pct=0.2,
-                scan_id=sid,
-                scan_time_iso=now_iso,
-            )
+            ranked_all = scan_out.get("ranked_all", [])
+            funnel = scan_out.get("funnel", {})
             top_feed_rows = [
                 {
                     "category": r["feed_category"],
@@ -184,28 +174,29 @@ def step_scan():
                 for r in ranked_all
                 if r.get("feed_bucket") == "feed"
             ]
+            rest_feed_cnt = sum(1 for r in ranked_all if r.get("feed_bucket") == "feed_rest")
             ps.write_latest_feed_tab(top_feed_rows)
-            ps.update_latest_scan_feed_count(sid, len(top_feed_rows))
 
             all_trades_df = ps.load(force_refresh=True)
             stats_rows = compute_category_stats(all_trades_df, updated_at_iso=now_iso)
             ps.write_category_stats_tab(stats_rows)
 
-            m_f = funnel["MOM"]
-            w_f = funnel["WATCH"]
-            r_f = funnel["RS"]
-            t_f = funnel["TOP"]
+            m_f = funnel.get("MOM", {"eligible": 0, "passed": 0, "written": 0})
+            w_f = funnel.get("WATCH", {"eligible": 0, "passed": 0, "written": 0})
+            r_f = funnel.get("RS", {"eligible": 0, "passed": 0, "written": 0})
+            t_f = funnel.get("TOP", {"eligible": 0, "passed": 0, "written": 0})
             print(
                 f"Feed Funnel -> MOM: eligible={m_f['eligible']} passed={m_f['passed']} written={m_f['written']} | "
                 f"WATCH: eligible={w_f['eligible']} passed={w_f['passed']} written={w_f['written']} | "
                 f"RS: eligible={r_f['eligible']} passed={r_f['passed']} written={r_f['written']} | "
                 f"TOP: eligible={t_f['eligible']} passed={t_f['passed']} written={t_f['written']}"
             )
-            print(f"Top filter blocker: {funnel['top_blocker']}")
+            print(f"Top filter blocker: {funnel.get('top_blocker', 'none')}")
             empty_c, total_c = ps.get_recent_empty_feed_stats(last_n=24)
             pct_empty = (empty_c / total_c * 100.0) if total_c > 0 else 0.0
             print(
-                f"Step B Feed Tabs: latest_feed_rows={len(top_feed_rows)} | category_stats_rows={len(stats_rows)} | "
+                f"Step B Feed Tabs: latest_feed_rows={len(top_feed_rows)} | feed_rest_candidates={rest_feed_cnt} | "
+                f"category_stats_rows={len(stats_rows)} | "
                 f"Empty feed share (last {total_c} tracked cron runs): {empty_c}/{total_c} ({pct_empty:.1f}%)"
             )
         except Exception as fe:
