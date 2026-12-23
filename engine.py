@@ -304,7 +304,6 @@ def analyze_coin(
     tp1 = entry * (1.0 + (tp1_pct_val / 100.0))
     tp2 = entry * (1.0 + (tp2_pct_val / 100.0))
 
-    # Momentum & MOM2 precomputed target/stop levels for paper_ui compatibility
     mom_sl = entry * (1.0 - 0.015)
     mom_t1 = entry * (1.0 + 0.010 + total_fee)
     mom_t2 = entry * (1.0 + 0.015 + total_fee)
@@ -348,7 +347,7 @@ def analyze_coin(
         "q_vol": q_vol_24h,
         "score": score,
         "score_n": score,
-        "score_pts": f"{pts}/100",
+        "score_pts": f"{pts} pts",
         "tier": f"{score}/5",
         "entry": entry,
         "sl": sl,
