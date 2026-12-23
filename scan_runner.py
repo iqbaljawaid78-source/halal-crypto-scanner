@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from engine import get_active_symbols, evaluate_btc_guard, analyze_coin, MODEL_VERSION
 from momentum_guard import apply_momentum_safeguards
+from feed_builder import build_ranked_candidates
 import paper_store as ps
 
 def can_show_entries(item_dict, btc_safe, btc_tier, override_active=False):
@@ -17,7 +18,22 @@ def can_show_entries(item_dict, btc_safe, btc_tier, override_active=False):
         return bool(item_dict.get("bearish_smart_ok"))
     return True
 
-def _log_scan_batches(live_results, scan_id, exchange, btc_safe, btc_tier, capital, fee_pct, override_used, scan_source):
+def _log_scan_batches(
+    live_results,
+    scan_id,
+    scan_time_iso,
+    exchange,
+    btc_safe,
+    btc_tier,
+    btc_1h_df,
+    watchlist_coins,
+    capital,
+    fee_pct,
+    t1_net,
+    t2_net,
+    override_used,
+    scan_source,
+):
     batch_items = []
     actionable_list = [
         r for r in live_results
@@ -29,25 +45,54 @@ def _log_scan_batches(live_results, scan_id, exchange, btc_safe, btc_tier, capit
         sig_source = "MOM" if tp.get("is_momentum") else "auto"
         batch_items.append((tp, sig_source))
 
+    ranked_all = []
+    funnel = {
+        "MOM": {"eligible": 0, "passed": 0, "written": 0},
+        "WATCH": {"eligible": 0, "passed": 0, "written": 0},
+        "RS": {"eligible": 0, "passed": 0, "written": 0},
+        "TOP": {"eligible": 0, "passed": 0, "written": 0},
+        "top_blocker": "none (0 removed)",
+    }
+
     if scan_source == "cron":
+        # Shadow capped at 10 per scan
         shadow_candidates = [r for r in live_results if int(r.get("score", 0)) >= 2 and not r.get("actionable")]
         shadow_candidates.sort(key=lambda x: (int(x.get("score", 0)), float(x.get("pct", 0))), reverse=True)
-        for sh in shadow_candidates[:15]:
+        for sh in shadow_candidates[:10]:
             sh["btc_tier"] = btc_tier
             batch_items.append((sh, "shadow"))
 
+        # 10 random baseline control trades
         if live_results:
             ctrl_sample = random.sample(live_results, min(10, len(live_results)))
             for ct in ctrl_sample:
                 ct["btc_tier"] = btc_tier
                 batch_items.append((ct, "CTRL"))
 
+        # Feed (ranks 1-3) and feed_rest (ranks 4-6) per category
+        ranked_all, funnel = build_ranked_candidates(
+            live_results=live_results,
+            btc_1h_df=btc_1h_df,
+            btc_tier=btc_tier,
+            exchange=exchange,
+            watchlist_coins=watchlist_coins,
+            t1_net=t1_net,
+            t2_net=t2_net,
+            fee_pct=fee_pct,
+            scan_id=scan_id,
+            scan_time_iso=scan_time_iso,
+        )
+        for fr in ranked_all:
+            bucket = fr.get("feed_bucket", "feed")
+            src_label = "feed" if bucket == "feed" else "feed_rest"
+            batch_items.append((fr, src_label))
+
     logged_count, skipped_invalid = 0, 0
     if batch_items:
         logged_count, skipped_invalid = ps.add_trades_batch(
             batch_items, capital, fee_pct, override_used=override_used, scan_id=scan_id
         )
-    return actionable_list, logged_count, skipped_invalid
+    return actionable_list, logged_count, skipped_invalid, ranked_all, funnel
 
 def run_watchlist_scan(
     coins_list,
@@ -63,6 +108,7 @@ def run_watchlist_scan(
 ):
     t0 = time.time()
     scan_id = f"{exchange}-{int(t0)}"
+    scan_time_iso = datetime.now(timezone.utc).isoformat()
 
     if btc_eval is not None:
         btc_safe, btc_tier, btc_status, btc_metrics, btc_1h_df = btc_eval
@@ -118,21 +164,27 @@ def run_watchlist_scan(
         reverse=True,
     )
 
-    act_list, logged_count, skipped_invalid = _log_scan_batches(
+    act_list, logged_count, skipped_invalid, ranked_all, funnel = _log_scan_batches(
         live_results,
         scan_id=scan_id,
+        scan_time_iso=scan_time_iso,
         exchange=exchange,
         btc_safe=btc_safe,
         btc_tier=btc_tier,
+        btc_1h_df=btc_1h_df,
+        watchlist_coins=scan_list,
         capital=capital,
         fee_pct=total_fee * 100,
+        t1_net=t1_net,
+        t2_net=t2_net,
         override_used=override_used,
         scan_source=scan_source,
     )
 
+    top_feed_cnt = sum(1 for r in ranked_all if r.get("feed_bucket") == "feed")
     ps.log_scan_summary({
         "scan_id": scan_id,
-        "time": datetime.now(timezone.utc).isoformat(),
+        "time": scan_time_iso,
         "exchange": exchange,
         "model_version": MODEL_VERSION,
         "scan_source": scan_source,
@@ -147,11 +199,13 @@ def run_watchlist_scan(
         "new_listing_count": len(new_list),
         "failed_count": len(failed_list),
         "actionable_count": len(act_list),
+        "feed_rows_count": top_feed_cnt if scan_source == "cron" else "",
     })
 
     elapsed = round(time.time() - t0, 2)
     return {
         "scan_id": scan_id,
+        "scan_time_iso": scan_time_iso,
         "elapsed": elapsed,
         "btc_safe": btc_safe,
         "btc_tier": btc_tier,
@@ -165,4 +219,6 @@ def run_watchlist_scan(
         "actionable_list": act_list,
         "logged_count": logged_count,
         "skipped_invalid": skipped_invalid,
+        "ranked_all": ranked_all,
+        "funnel": funnel,
     }
