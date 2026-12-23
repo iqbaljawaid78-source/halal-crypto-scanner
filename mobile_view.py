@@ -96,7 +96,6 @@ def _render_filtered_candidates_feed(exchange_name, override_btc):
         st.caption("12 comparisons (4 categories x 3 tiers); a single positive result can be luck, so two consecutive weeks are required")
         return
 
-    # Collect only displayed top coins (3 to 5 total across expanded top category) for lightweight live price check
     top_cat = available_cats[0]
     top_cat_rows = feed_df[feed_df["category"] == top_cat].head(int(FEED_RANK_CONFIG["TOP_COINS_MAX"]))
     displayed_syms = tuple(top_cat_rows["coin"].astype(str).str.upper().tolist())
@@ -148,6 +147,14 @@ def _build_mobile_copy_text(r):
         f"Est. Time: ~{r['est_h']}h"
     )
 
+def _render_setup_metrics(entry_p, sl_p, sl_pct, t1_p, t1_net_pct, t2_p, t2_net_pct):
+    c1, c2 = st.columns(2)
+    c1.metric("Buy Entry", fmt_price(entry_p))
+    c2.metric("Stop-Loss (SL)", fmt_price(sl_p), f"-{sl_pct:.2f}%", delta_color="inverse")
+    c3, c4 = st.columns(2)
+    c3.metric("Target 1 (T1)", fmt_price(t1_p), f"net +{t1_net_pct:.2f}%")
+    c4.metric("Target 2 (T2)", fmt_price(t2_p), f"net +{t2_net_pct:.2f}%")
+
 def render_mobile_mode(
     live_results,
     rs_results,
@@ -179,20 +186,33 @@ def render_mobile_mode(
         if not live_results:
             st.info("لائیو واچ لسٹ اسکین کے لیے اوپر **Scan** بٹن دبائیں۔")
         else:
+            sig_filter = st.radio(
+                "فلٹر منتخب کریں:",
+                ["سب (All)", "⚡ Momentum", "📋 Watchlist (4/5–5/5)"],
+                horizontal=True,
+                key="mob_sig_filter",
+            )
             allow_show = btc_bullish or override_btc
-            top_sigs = [r for r in live_results if r.get("actionable") and (allow_show or r.get("bearish_smart_ok"))]
+            base_pool = [r for r in live_results if allow_show or r.get("bearish_smart_ok")]
+
+            if sig_filter == "⚡ Momentum":
+                top_sigs = [r for r in base_pool if r.get("is_momentum")]
+            elif sig_filter == "📋 Watchlist (4/5–5/5)":
+                top_sigs = [r for r in base_pool if r.get("actionable") and not r.get("is_momentum")]
+            else:
+                top_sigs = [r for r in base_pool if r.get("actionable") or r.get("is_momentum")]
+
             if not top_sigs:
-                st.info("اس وقت کوئی سیٹ اپ فلٹر پاس نہیں کرتا۔ انتظار بھی ایک فیصلہ ہے۔")
-            for idx, r in enumerate(top_sigs[:10]):
+                st.info("اس فلٹر میں اس وقت کوئی سیٹ اپ موجود نہیں۔ انتظار بھی ایک فیصلہ ہے۔")
+            for idx, r in enumerate(top_sigs[:12]):
+                kind_badge = "⚡ Momentum" if r.get("is_momentum") else f"{r.get('score', 0)}/5"
                 with st.container(border=True):
-                    st.markdown(f"**{r['display']}** · `{r['cap']}`")
+                    st.markdown(f"**{kind_badge} · {r['display']}** · `{r['cap']}`")
                     if allow_show:
-                        c1, c2 = st.columns(2)
-                        c1.metric("Buy Entry", fmt_price(r["entry"]))
-                        c2.metric("Stop-Loss", fmt_price(r["sl"]), f"-{r['sl_pct']:.2f}%", delta_color="inverse")
-                        c3, c4 = st.columns(2)
-                        c3.metric("T1", fmt_price(r["tp1"]), f"net +{r['tp1_net']:.2f}%")
-                        c4.metric("T2", fmt_price(r["tp2"]), f"net +{r['tp2_net']:.2f}%")
+                        _render_setup_metrics(
+                            r["entry"], r["sl"], r["sl_pct"],
+                            r["tp1"], r["tp1_net"], r["tp2"], r["tp2_net"]
+                        )
                         with st.expander("📋 Copy Signal"):
                             st.code(_build_mobile_copy_text(r), language=None)
                         if st.button("▶ Start Practice Trade", key=f"mob_pt_{r['symbol']}_{idx}", use_container_width=True):
@@ -200,7 +220,8 @@ def render_mobile_mode(
                             sig_p["score_n"] = r["score"]
                             sig_p["t1"] = r["tp1"]
                             sig_p["t2"] = r["tp2"]
-                            ok, msg = ps.add_trade(sig_p, capital, fee_pct, override_used=(not btc_bullish and override_btc), source="main")
+                            src_p = "MOM" if r.get("is_momentum") else "main"
+                            ok, msg = ps.add_trade(sig_p, capital, fee_pct, override_used=(not btc_bullish and override_btc), source=src_p)
                             (st.success if ok else st.warning)(msg)
                     else:
                         st.caption("🔒 انٹری قیمتیں دیکھنے کے لیے اوپر Override چیک باکس آن کریں۔")
@@ -209,37 +230,72 @@ def render_mobile_mode(
         if not tickers:
             st.info("ٹاپ موورز ڈیٹا فی الحال دستیاب نہیں۔")
         else:
+            sig_map = {str(s.get("symbol", "")).upper(): s for s in (live_results or [])}
             gainers = []
             for c in watchlist_coins:
                 sym = str(c).strip().upper()
                 t = tickers.get(sym)
                 if t and float(t.get("pct_24h", 0)) > 0:
-                    gainers.append({
+                    s_base = sig_map.get(sym, {})
+                    merged = dict(s_base)
+                    merged.update({
                         "symbol": sym,
                         "price": t["price"],
                         "pct_24h": t["pct_24h"],
                         "q_vol": t["q_vol"],
                     })
+                    gainers.append(merged)
             gainers.sort(key=lambda x: x["pct_24h"], reverse=True)
-            for idx, g in enumerate(gainers[:8]):
+            allow_tm = btc_bullish or override_btc
+
+            for idx, g in enumerate(gainers[:10]):
+                sig_tm = _build_top_trade_sig(
+                    g, exchange_name, (not btc_bullish), fee_pct, t1_net, t2_net,
+                    btc_tier="BULLISH" if btc_bullish else "TIER1_MILD"
+                )
+                ep = float(sig_tm["entry"])
+                sl_pct_tm = ((ep - float(sig_tm["sl"])) / ep * 100.0) if ep > 0 else 1.5
+                t1_net_tm = (((float(sig_tm["t1"]) - ep) / ep * 100.0) - fee_pct) if ep > 0 else (t1_net * 100.0)
+                t2_net_tm = (((float(sig_tm["t2"]) - ep) / ep * 100.0) - fee_pct) if ep > 0 else (t2_net * 100.0)
+
                 with st.container(border=True):
-                    st.markdown(f"**{g['symbol']}** · `{g['pct_24h']:+.2f}%` · Price `{fmt_price(g['price'])}`")
-                    if btc_bullish or override_btc:
+                    st.markdown(f"**🚀 {g['symbol']}** · `{g['pct_24h']:+.2f}%` · Score `{sig_tm['tier']}`")
+                    if allow_tm:
+                        _render_setup_metrics(ep, sig_tm["sl"], sl_pct_tm, sig_tm["t1"], t1_net_tm, sig_tm["t2"], t2_net_tm)
                         if st.button("▶ Practice (TOP)", key=f"mob_tm_{g['symbol']}_{idx}", use_container_width=True):
-                            sig_tm = _build_top_trade_sig(
-                                g, exchange_name, (not btc_bullish), fee_pct, t1_net, t2_net,
-                                btc_tier="BULLISH" if btc_bullish else "TIER1_MILD"
-                            )
                             ok, msg = ps.add_trade(sig_tm, capital, fee_pct, override_used=(not btc_bullish), source="TOP")
                             (st.success if ok else st.warning)(msg)
+                    else:
+                        st.caption("🔒 انٹری قیمتیں دیکھنے کے لیے اوپر Override چیک باکس آن کریں۔")
 
     with m_tab3:
         if not rs_results:
-            st.info("RS نتائج دیکھنے کے لیے اوپر **Scan** دبائیں۔")
+            st.info("RS نتائج اور مکمل قیمتیں دیکھنے کے لیے اوپر **Scan** دبائیں۔")
         else:
-            for item in rs_results[:8]:
+            sig_map_rs = {str(s.get("symbol", "")).upper(): s for s in (live_results or [])}
+            allow_rs = btc_bullish or override_btc
+            for idx, item in enumerate(rs_results[:10]):
+                sym = str(item.get("symbol", "")).strip().upper()
+                rs_ex = float(item.get("rs_excess_pct", 0))
+                s_full = sig_map_rs.get(sym)
                 with st.container(border=True):
-                    st.markdown(f"**{item.get('symbol')}** · RS vs BTC: `{float(item.get('rs_excess_pct', 0)):+.2f}%`")
+                    st.markdown(f"**🧭 {sym}** · RS vs BTC: `{rs_ex:+.2f}%`")
+                    if s_full and allow_rs:
+                        _render_setup_metrics(
+                            s_full["entry"], s_full["sl"], s_full["sl_pct"],
+                            s_full["tp1"], s_full["tp1_net"], s_full["tp2"], s_full["tp2_net"]
+                        )
+                        if st.button("▶ Practice (RS)", key=f"mob_rs_{sym}_{idx}", use_container_width=True):
+                            sig_rs = dict(s_full)
+                            sig_rs["score_n"] = s_full["score"]
+                            sig_rs["t1"] = s_full["tp1"]
+                            sig_rs["t2"] = s_full["tp2"]
+                            ok, msg = ps.add_trade(sig_rs, capital, fee_pct, override_used=(not btc_bullish), source="RS")
+                            (st.success if ok else st.warning)(msg)
+                    elif not allow_rs:
+                        st.caption("🔒 انٹری قیمتیں دیکھنے کے لیے اوپر Override چیک باکس آن کریں۔")
+                    else:
+                        st.caption("مکمل انٹری اور ٹارگٹ کے لیے اوپر **Scan** دبائیں۔")
 
     with m_tab4:
         if st.button("🔄 Refresh Open Trades", key="mob_ref_btn", use_container_width=True):
