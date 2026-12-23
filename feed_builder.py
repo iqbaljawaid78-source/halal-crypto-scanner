@@ -1,0 +1,335 @@
+import math
+from datetime import datetime, timezone
+import pandas as pd
+import numpy as np
+import relative_strength as rs
+from market_health import normalize_1h
+from top_movers import fetch_24h_tickers, _enrich_one_row
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+FEED_RANK_CONFIG = {
+    "DATA_REORDER_ENABLED": False,
+    "MIN_SAMPLE_N": 30,
+    "MIN_POSITIVE_WEEKS": 2,
+    "HYSTERESIS_RUNS": 2,
+    "TOP_COINS_MIN": 3,
+    "TOP_COINS_MAX": 5,
+    "LOG_TOP_PER_CAT": 3,
+    "LOG_REST_START": 4,
+    "LOG_REST_END": 6,
+    "DRIFT_MAX_PCT": 0.30,
+    "STALE_MINUTES": 90,
+}
+
+CATEGORY_LABELS = {
+    "momentum": "⚡ Momentum (MOM / MOM2)",
+    "watchlist": "📋 Watchlist Setups (4/5–5/5)",
+    "rs": "🧭 BTC-Independent (RS)",
+    "top_movers": "🚀 Top Movers (Clean)",
+}
+
+TIER_GROUPS = ["BULLISH", "TIER1_MILD", "TIER2_SEVERE"]
+
+_T_CRIT_95 = {
+    1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571,
+    6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228,
+    11: 2.201, 12: 2.179, 13: 2.160, 14: 2.145, 15: 2.131,
+    16: 2.120, 17: 2.110, 18: 2.101, 19: 2.093, 20: 2.086,
+    21: 2.080, 22: 2.074, 23: 2.069, 24: 2.064, 25: 2.060,
+    26: 2.056, 27: 2.052, 28: 2.048, 29: 2.045, 30: 2.042,
+    40: 2.021, 60: 2.000, 80: 1.990, 100: 1.984, 120: 1.980,
+}
+
+def t_critical_95(df):
+    if df <= 0:
+        return 1.960
+    if df in _T_CRIT_95:
+        return _T_CRIT_95[df]
+    if df > 120:
+        return 1.960
+    keys = sorted(_T_CRIT_95.keys())
+    lower_k = max(k for k in keys if k < df)
+    upper_k = min(k for k in keys if k > df)
+    frac = (df - lower_k) / float(upper_k - lower_k)
+    return round(_T_CRIT_95[lower_k] + frac * (_T_CRIT_95[upper_k] - _T_CRIT_95[lower_k]), 4)
+
+def get_category_order(btc_tier):
+    t = str(btc_tier or "").strip().upper()
+    if t == "TIER3_CRASH":
+        return []
+    if t == "BULLISH":
+        return ["momentum", "watchlist", "rs", "top_movers"]
+    return ["rs", "watchlist", "momentum", "top_movers"]
+
+def _fval(val, default=0.0):
+    try:
+        if val is None or str(val).strip() == "":
+            return default
+        return float(val)
+    except Exception:
+        return default
+
+def build_ranked_candidates(
+    live_results,
+    btc_1h_df,
+    btc_tier,
+    exchange="Binance",
+    watchlist_coins=None,
+    t1_net=0.014,
+    t2_net=0.02,
+    fee_pct=0.2,
+    scan_id="",
+    scan_time_iso="",
+):
+    tier_u = str(btc_tier or "").strip().upper()
+    if tier_u == "TIER3_CRASH" or not live_results:
+        return []
+
+    sig_map = {str(r.get("symbol", "")).upper(): r for r in live_results}
+
+    mom_pool = [
+        r for r in live_results
+        if r.get("is_momentum") and (tier_u == "BULLISH" or r.get("bearish_smart_ok"))
+    ]
+    mom_pool.sort(
+        key=lambda x: (-_fval(x.get("mom_fresh_dist"), 999.0), _fval(x.get("vol_ratio_1h"), 0.0)),
+        reverse=True,
+    )
+
+    if tier_u == "BULLISH":
+        wl_pool = [r for r in live_results if r.get("actionable") and not r.get("is_momentum")]
+    else:
+        wl_pool = [r for r in live_results if r.get("bearish_smart_ok") and r.get("good_rr") and not r.get("is_momentum")]
+    wl_pool.sort(
+        key=lambda x: (int(x.get("score", 0)), _fval(x.get("vol_ratio_1h"), 0.0)),
+        reverse=True,
+    )
+
+    rs_pool = []
+    if btc_1h_df is not None and len(btc_1h_df) >= 61:
+        btc_closed = normalize_1h(btc_1h_df.iloc[:-1])
+        coin_frames = {
+            r["symbol"]: r["h1_closed"]
+            for r in live_results
+            if "h1_closed" in r and len(r["h1_closed"]) >= 60
+        }
+        rs_raw = rs.scan(coin_frames, btc_closed)
+        for item in rs_raw:
+            sym = str(item.get("symbol", "")).upper()
+            base_sig = sig_map.get(sym)
+            if not base_sig or int(base_sig.get("score", 0)) < 4:
+                continue
+            if tier_u != "BULLISH" and not base_sig.get("bearish_smart_ok"):
+                continue
+            merged = dict(base_sig)
+            merged["rs_excess_pct"] = _fval(item.get("rs_excess_pct"), 0.0)
+            rs_pool.append(merged)
+    rs_pool.sort(
+        key=lambda x: (_fval(x.get("rs_excess_pct"), 0.0), _fval(x.get("vol_ratio_1h"), 0.0)),
+        reverse=True,
+    )
+
+    tm_pool = []
+    tickers = fetch_24h_tickers(exchange)
+    if tickers and watchlist_coins:
+        cand_rows = []
+        for c in watchlist_coins:
+            sym = str(c).strip().upper()
+            tk = tickers.get(sym)
+            base_sig = sig_map.get(sym)
+            if not tk or not base_sig or float(tk.get("pct_24h", 0)) <= 0:
+                continue
+            if int(base_sig.get("score", 0)) < 4:
+                continue
+            if tier_u != "BULLISH" and not base_sig.get("bearish_smart_ok"):
+                continue
+            rd = dict(base_sig)
+            rd["price"] = tk["price"]
+            rd["pct_24h"] = tk["pct_24h"]
+            cand_rows.append(rd)
+        cand_rows.sort(key=lambda x: _fval(x.get("pct_24h"), 0.0), reverse=True)
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            futs = [ex.submit(_enrich_one_row, rd, exchange) for rd in cand_rows[:12]]
+            for f in as_completed(futs):
+                enr = f.result()
+                fl = str(enr.get("flags", "")).lower()
+                if any(bad in fl for bad in ("extended", "spike-fade", "thin")):
+                    continue
+                tm_pool.append(enr)
+    tm_pool.sort(
+        key=lambda x: (_fval(x.get("vol_ratio_1h"), 0.0), _fval(x.get("adx_1h"), 0.0)),
+        reverse=True,
+    )
+
+    pools = {
+        "momentum": mom_pool,
+        "watchlist": wl_pool,
+        "rs": rs_pool,
+        "top_movers": tm_pool,
+    }
+
+    cat_order = get_category_order(tier_u)
+    out_rows = []
+    for cat in cat_order:
+        items = pools.get(cat, [])[: FEED_RANK_CONFIG["LOG_REST_END"]]
+        for rank_idx, item in enumerate(items, start=1):
+            is_top = rank_idx <= FEED_RANK_CONFIG["LOG_TOP_PER_CAT"]
+            feed_flag = f"feed_cat_{cat};feed_rank_{rank_idx}"
+            base_flags = str(item.get("flags", "")).strip()
+            comb_flags = f"{base_flags};{feed_flag}" if base_flags else feed_flag
+            row_copy = dict(item)
+            row_copy["feed_category"] = cat
+            row_copy["feed_rank"] = rank_idx
+            row_copy["feed_bucket"] = "feed" if is_top else "feed_rest"
+            row_copy["flags"] = comb_flags
+            row_copy["scan_id"] = scan_id
+            row_copy["scan_time"] = scan_time_iso
+            row_copy["btc_tier"] = tier_u
+            out_rows.append(row_copy)
+
+    return out_rows
+def _utc_6h_block(ts_str):
+    try:
+        dt = datetime.fromisoformat(str(ts_str).strip())
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        else:
+            dt = dt.astimezone(timezone.utc)
+        return f"{dt.strftime('%Y-%m-%d')}_B{dt.hour // 6}"
+    except Exception:
+        return ""
+
+def _extract_feed_cat(flags_str):
+    for part in str(flags_str or "").split(";"):
+        p = part.strip()
+        if p.startswith("feed_cat_"):
+            return p[len("feed_cat_"):]
+    return ""
+
+def compute_category_stats(all_trades_df, updated_at_iso=""):
+    min_n = int(FEED_RANK_CONFIG["MIN_SAMPLE_N"])
+    if all_trades_df is None or all_trades_df.empty:
+        rows = []
+        for cat in CATEGORY_LABELS.keys():
+            for tg in TIER_GROUPS:
+                rows.append({
+                    "category": cat,
+                    "btc_tier_group": tg,
+                    "n_blocks": 0,
+                    "blocks_missing": min_n,
+                    "n_trades": 0,
+                    "avg_t1_r": "",
+                    "avg_t2_r": "",
+                    "avg_ctrl_r": "",
+                    "excess_r": "",
+                    "ci_lower": "",
+                    "ci_upper": "",
+                    "positive_weeks_streak": 0,
+                    "updated_at": updated_at_iso,
+                })
+        return rows
+
+    df = all_trades_df.copy()
+    closed = df[df["status"].isin(["TP", "BE", "SL", "EXPIRED"])].copy()
+    if closed.empty:
+        return compute_category_stats(pd.DataFrame(), updated_at_iso=updated_at_iso)
+
+    entry = pd.to_numeric(closed["entry"], errors="coerce")
+    sl = pd.to_numeric(closed["sl"], errors="coerce")
+    fee = pd.to_numeric(closed["fee_pct"], errors="coerce").fillna(0.0)
+    t1_pnl = pd.to_numeric(closed["t1_pnl_pct"], errors="coerce")
+    t2_pnl = pd.to_numeric(closed["t2_pnl_pct"], errors="coerce")
+
+    denom = ((entry - sl) / entry) * 100.0 + fee
+    valid_d = denom.where(denom > 0.0, np.nan)
+    closed["_r1"] = t1_pnl / valid_d
+    closed["_r2"] = t2_pnl / valid_d
+    closed["_block"] = [_utc_6h_block(x) for x in closed["opened_at"]]
+    closed["_tier_u"] = closed["btc_tier"].astype(str).str.upper()
+
+    ctrl_df = closed[
+        (closed["source"] == "CTRL")
+        & (closed["_block"] != "")
+        & (closed["_r1"].notnull())
+    ].copy()
+
+    ctrl_block_means = {}
+    for (blk, tg), grp in ctrl_df.groupby(["_block", "_tier_u"]):
+        ctrl_block_means[(blk, tg)] = float(grp["_r1"].mean())
+
+    feed_df = closed[
+        (closed["source"] == "feed")
+        & (closed["_block"] != "")
+        & (closed["_r1"].notnull())
+    ].copy()
+    feed_df["_cat"] = [_extract_feed_cat(f) for f in feed_df["flags"]]
+
+    out_rows = []
+    for cat in CATEGORY_LABELS.keys():
+        for tg in TIER_GROUPS:
+            sub = feed_df[(feed_df["_cat"] == cat) & (feed_df["_tier_u"] == tg)]
+            block_excess = []
+            matched_cat_r1 = []
+            matched_cat_r2 = []
+            matched_ctrl_r1 = []
+
+            for blk, b_grp in sub.groupby("_block"):
+                if (blk, tg) not in ctrl_block_means:
+                    continue
+                c_r1 = float(b_grp["_r1"].mean())
+                c_r2 = float(b_grp["_r2"].dropna().mean()) if b_grp["_r2"].notnull().any() else c_r1
+                k_r1 = ctrl_block_means[(blk, tg)]
+                block_excess.append(c_r1 - k_r1)
+                matched_cat_r1.append(c_r1)
+                matched_cat_r2.append(c_r2)
+                matched_ctrl_r1.append(k_r1)
+
+            n_blocks = len(block_excess)
+            missing_b = max(0, min_n - n_blocks)
+            n_trades = int(len(sub))
+
+            if n_blocks == 0:
+                out_rows.append({
+                    "category": cat,
+                    "btc_tier_group": tg,
+                    "n_blocks": 0,
+                    "blocks_missing": min_n,
+                    "n_trades": n_trades,
+                    "avg_t1_r": "",
+                    "avg_t2_r": "",
+                    "avg_ctrl_r": "",
+                    "excess_r": "",
+                    "ci_lower": "",
+                    "ci_upper": "",
+                    "positive_weeks_streak": 0,
+                    "updated_at": updated_at_iso,
+                })
+                continue
+
+            mean_ex = float(np.mean(block_excess))
+            if n_blocks >= 2:
+                sd_ex = float(np.std(block_excess, ddof=1))
+                t_val = t_critical_95(n_blocks - 1)
+                margin = t_val * (sd_ex / math.sqrt(n_blocks))
+                ci_low = round(mean_ex - margin, 4)
+                ci_high = round(mean_ex + margin, 4)
+            else:
+                ci_low, ci_high = "", ""
+
+            out_rows.append({
+                "category": cat,
+                "btc_tier_group": tg,
+                "n_blocks": n_blocks,
+                "blocks_missing": missing_b,
+                "n_trades": n_trades,
+                "avg_t1_r": round(float(np.mean(matched_cat_r1)), 4),
+                "avg_t2_r": round(float(np.mean(matched_cat_r2)), 4),
+                "avg_ctrl_r": round(float(np.mean(matched_ctrl_r1)), 4),
+                "excess_r": round(mean_ex, 4),
+                "ci_lower": ci_low,
+                "ci_upper": ci_high,
+                "positive_weeks_streak": 0,
+                "updated_at": updated_at_iso,
+            })
+
+    return out_rows
