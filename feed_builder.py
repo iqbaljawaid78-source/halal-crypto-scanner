@@ -1,5 +1,6 @@
 import math
 import requests
+from collections import Counter
 from datetime import datetime, timezone
 import pandas as pd
 import numpy as np
@@ -153,7 +154,6 @@ def _fval(val, default=0.0):
         return float(val)
     except Exception:
         return default
-
 def build_ranked_candidates(
     live_results,
     btc_1h_df,
@@ -165,26 +165,61 @@ def build_ranked_candidates(
     fee_pct=0.2,
     scan_id="",
     scan_time_iso="",
+    tickers_override=None,
+    enrich_fn=None,
 ):
     tier_u = str(btc_tier or "").strip().upper()
+    blockers = Counter()
+    funnel = {
+        "MOM": {"eligible": 0, "passed": 0, "written": 0},
+        "WATCH": {"eligible": 0, "passed": 0, "written": 0},
+        "RS": {"eligible": 0, "passed": 0, "written": 0},
+        "TOP": {"eligible": 0, "passed": 0, "written": 0},
+        "top_blocker": "none (0 removed)",
+    }
     if tier_u == "TIER3_CRASH" or not live_results:
-        return []
+        if tier_u == "TIER3_CRASH":
+            funnel["top_blocker"] = f"btc_tier3_crash (removed {len(live_results or [])} candidates)"
+        return [], funnel
 
     sig_map = {str(r.get("symbol", "")).upper(): r for r in live_results}
 
-    mom_pool = [
-        r for r in live_results
-        if r.get("is_momentum") and (tier_u == "BULLISH" or r.get("bearish_smart_ok"))
-    ]
+    mom_eligible = [r for r in live_results if r.get("is_momentum")]
+    funnel["MOM"]["eligible"] = len(mom_eligible)
+    mom_pool = []
+    for r in mom_eligible:
+        if tier_u != "BULLISH" and not r.get("bearish_smart_ok"):
+            blockers["bearish_smart_filter"] += 1
+            continue
+        mom_pool.append(r)
+    funnel["MOM"]["passed"] = len(mom_pool)
     mom_pool.sort(
         key=lambda x: (-_fval(x.get("mom_fresh_dist"), 999.0), _fval(x.get("vol_ratio_1h"), 0.0)),
         reverse=True,
     )
 
-    if tier_u == "BULLISH":
-        wl_pool = [r for r in live_results if r.get("actionable") and not r.get("is_momentum")]
-    else:
-        wl_pool = [r for r in live_results if r.get("bearish_smart_ok") and r.get("good_rr") and not r.get("is_momentum")]
+    watch_eligible = [r for r in live_results if not r.get("is_momentum")]
+    funnel["WATCH"]["eligible"] = len(watch_eligible)
+    wl_pool = []
+    for r in watch_eligible:
+        if int(r.get("score", 0)) < 4:
+            blockers["score<4"] += 1
+            continue
+        if tier_u == "BULLISH":
+            if not r.get("actionable"):
+                for br in str(r.get("filter_reason", "not_actionable")).split(";"):
+                    if br and br != "passed":
+                        blockers[br] += 1
+                continue
+        else:
+            if not r.get("bearish_smart_ok"):
+                blockers["bearish_smart_filter"] += 1
+                continue
+            if not r.get("good_rr"):
+                blockers["weak_rr"] += 1
+                continue
+        wl_pool.append(r)
+    funnel["WATCH"]["passed"] = len(wl_pool)
     wl_pool.sort(
         key=lambda x: (int(x.get("score", 0)), _fval(x.get("vol_ratio_1h"), 0.0)),
         reverse=True,
@@ -199,23 +234,30 @@ def build_ranked_candidates(
             if "h1_closed" in r and len(r["h1_closed"]) >= 60
         }
         rs_raw = rs.scan(coin_frames, btc_closed)
+        funnel["RS"]["eligible"] = len(rs_raw)
         for item in rs_raw:
             sym = str(item.get("symbol", "")).upper()
             base_sig = sig_map.get(sym)
-            if not base_sig or int(base_sig.get("score", 0)) < 4:
+            if not base_sig:
+                continue
+            if int(base_sig.get("score", 0)) < 4:
+                blockers["score<4"] += 1
                 continue
             if tier_u != "BULLISH" and not base_sig.get("bearish_smart_ok"):
+                blockers["bearish_smart_filter"] += 1
                 continue
             merged = dict(base_sig)
             merged["rs_excess_pct"] = _fval(item.get("rs_excess_pct"), 0.0)
             rs_pool.append(merged)
+    funnel["RS"]["passed"] = len(rs_pool)
     rs_pool.sort(
         key=lambda x: (_fval(x.get("rs_excess_pct"), 0.0), _fval(x.get("vol_ratio_1h"), 0.0)),
         reverse=True,
     )
 
     tm_pool = []
-    tickers = _fetch_24h_tickers_headless(exchange)
+    tickers = tickers_override if tickers_override is not None else _fetch_24h_tickers_headless(exchange)
+    do_enrich = enrich_fn if callable(enrich_fn) else _enrich_mover_headless
     if tickers and watchlist_coins:
         cand_rows = []
         for c in watchlist_coins:
@@ -224,9 +266,12 @@ def build_ranked_candidates(
             base_sig = sig_map.get(sym)
             if not tk or not base_sig or float(tk.get("pct_24h", 0)) <= 0:
                 continue
+            funnel["TOP"]["eligible"] += 1
             if int(base_sig.get("score", 0)) < 4:
+                blockers["score<4"] += 1
                 continue
             if tier_u != "BULLISH" and not base_sig.get("bearish_smart_ok"):
+                blockers["bearish_smart_filter"] += 1
                 continue
             rd = dict(base_sig)
             rd["price"] = tk["price"]
@@ -234,13 +279,15 @@ def build_ranked_candidates(
             cand_rows.append(rd)
         cand_rows.sort(key=lambda x: _fval(x.get("pct_24h"), 0.0), reverse=True)
         with ThreadPoolExecutor(max_workers=8) as ex:
-            futs = [ex.submit(_enrich_mover_headless, rd, exchange) for rd in cand_rows[:12]]
+            futs = [ex.submit(do_enrich, rd, exchange) for rd in cand_rows[:12]]
             for f in as_completed(futs):
                 enr = f.result()
                 fl = str(enr.get("flags", "")).lower()
                 if any(bad in fl for bad in ("extended", "spike-fade", "thin")):
+                    blockers["top_mover_flag_extended_or_fade"] += 1
                     continue
                 tm_pool.append(enr)
+    funnel["TOP"]["passed"] = len(tm_pool)
     tm_pool.sort(
         key=lambda x: (_fval(x.get("vol_ratio_1h"), 0.0), _fval(x.get("adx_1h"), 0.0)),
         reverse=True,
@@ -252,13 +299,17 @@ def build_ranked_candidates(
         "rs": rs_pool,
         "top_movers": tm_pool,
     }
+    cat_to_key = {"momentum": "MOM", "watchlist": "WATCH", "rs": "RS", "top_movers": "TOP"}
 
     cat_order = get_category_order(tier_u)
     out_rows = []
     for cat in cat_order:
         items = pools.get(cat, [])[: FEED_RANK_CONFIG["LOG_REST_END"]]
+        written_cnt = 0
         for rank_idx, item in enumerate(items, start=1):
             is_top = rank_idx <= FEED_RANK_CONFIG["LOG_TOP_PER_CAT"]
+            if is_top:
+                written_cnt += 1
             feed_flag = f"feed_cat_{cat};feed_rank_{rank_idx}"
             base_flags = str(item.get("flags", "")).strip()
             comb_flags = f"{base_flags};{feed_flag}" if base_flags else feed_flag
@@ -271,8 +322,13 @@ def build_ranked_candidates(
             row_copy["scan_time"] = scan_time_iso
             row_copy["btc_tier"] = tier_u
             out_rows.append(row_copy)
+        funnel[cat_to_key[cat]]["written"] = written_cnt
 
-    return out_rows
+    if blockers:
+        top_b_name, top_b_cnt = blockers.most_common(1)[0]
+        funnel["top_blocker"] = f"{top_b_name} (removed {top_b_cnt} candidates)"
+
+    return out_rows, funnel
 def _utc_6h_block(ts_str):
     try:
         dt = datetime.fromisoformat(str(ts_str).strip())
@@ -301,12 +357,12 @@ def compute_category_stats(all_trades_df, updated_at_iso=""):
                     "category": cat,
                     "btc_tier_group": tg,
                     "n_blocks": 0,
-                    "blocks_missing": min_n,
+                    "blocks_missing_to_30": min_n,
                     "n_trades": 0,
                     "avg_t1_r": "",
                     "avg_t2_r": "",
                     "avg_ctrl_r": "",
-                    "excess_r": "",
+                    "excess_r": "evidence insufficient",
                     "ci_lower": "",
                     "ci_upper": "",
                     "positive_weeks_streak": 0,
@@ -378,12 +434,12 @@ def compute_category_stats(all_trades_df, updated_at_iso=""):
                     "category": cat,
                     "btc_tier_group": tg,
                     "n_blocks": 0,
-                    "blocks_missing": min_n,
+                    "blocks_missing_to_30": min_n,
                     "n_trades": n_trades,
                     "avg_t1_r": "",
                     "avg_t2_r": "",
                     "avg_ctrl_r": "",
-                    "excess_r": "",
+                    "excess_r": "evidence insufficient",
                     "ci_lower": "",
                     "ci_upper": "",
                     "positive_weeks_streak": 0,
@@ -405,12 +461,12 @@ def compute_category_stats(all_trades_df, updated_at_iso=""):
                 "category": cat,
                 "btc_tier_group": tg,
                 "n_blocks": n_blocks,
-                "blocks_missing": missing_b,
+                "blocks_missing_to_30": missing_b,
                 "n_trades": n_trades,
                 "avg_t1_r": round(float(np.mean(matched_cat_r1)), 4),
                 "avg_t2_r": round(float(np.mean(matched_cat_r2)), 4),
                 "avg_ctrl_r": round(float(np.mean(matched_ctrl_r1)), 4),
-                "excess_r": round(mean_ex, 4),
+                "excess_r": round(mean_ex, 4) if n_blocks >= min_n else f"{round(mean_ex, 4)} (evidence insufficient)",
                 "ci_lower": ci_low,
                 "ci_upper": ci_high,
                 "positive_weeks_streak": 0,
