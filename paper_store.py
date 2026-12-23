@@ -41,7 +41,8 @@ SCAN_COLS = [
     "scan_id", "time", "exchange", "model_version", "scan_source",
     "btc_tier", "btc_24h_change", "btc_rsi_4h", "btc_adx_4h",
     "btc_ema_state_1h", "btc_ema_state_4h",
-    "scanned_count", "dead_count", "new_listing_count", "failed_count", "actionable_count"
+    "scanned_count", "dead_count", "new_listing_count", "failed_count", "actionable_count",
+    "feed_rows_count"
 ]
 
 LATEST_FEED_COLS = [
@@ -50,7 +51,7 @@ LATEST_FEED_COLS = [
 ]
 
 CAT_STATS_COLS = [
-    "category", "btc_tier_group", "n_blocks", "blocks_missing", "n_trades",
+    "category", "btc_tier_group", "n_blocks", "blocks_missing_to_30", "n_trades",
     "avg_t1_r", "avg_t2_r", "avg_ctrl_r", "excess_r", "ci_lower", "ci_upper",
     "positive_weeks_streak", "updated_at"
 ]
@@ -65,6 +66,7 @@ SCOPES = [
 
 _READ_CACHE = {"ts": 0.0, "df": None}
 _SCAN_TIER_CACHE = {"ts": 0.0, "tier": None}
+_CRON_AGE_CACHE = {"ts": 0.0, "age_h": None}
 _FEED_CACHE = {"ts": 0.0, "df": None}
 _STATS_CACHE = {"ts": 0.0, "df": None}
 READ_CACHE_TTL = 45.0
@@ -79,6 +81,8 @@ def _clear_read_cache():
 def _clear_scan_cache():
     _SCAN_TIER_CACHE["ts"] = 0.0
     _SCAN_TIER_CACHE["tier"] = None
+    _CRON_AGE_CACHE["ts"] = 0.0
+    _CRON_AGE_CACHE["age_h"] = None
 
 def _col_letter(n):
     res = ""
@@ -156,6 +160,7 @@ def _open_named_worksheet(title, cols_list, default_rows=200):
 
 def _open_scans_worksheet():
     return _open_named_worksheet("scans", SCAN_COLS, default_rows=1000)
+
 def normalize_df(df):
     for c in COLS:
         if c not in df.columns:
@@ -256,12 +261,20 @@ def load_scans():
                 return pd.DataFrame(columns=SCAN_COLS)
             hlen = len(headers)
             padded = [(r + [""] * (hlen - len(r)))[:hlen] for r in rows]
-            return pd.DataFrame(padded, columns=headers)
+            raw = pd.DataFrame(padded, columns=headers)
+            for c in SCAN_COLS:
+                if c not in raw.columns:
+                    raw[c] = ""
+            return raw[SCAN_COLS].copy()
         except Exception:
             return pd.DataFrame(columns=SCAN_COLS)
     if os.path.exists(SCANS_FILE):
         try:
-            return pd.read_csv(SCANS_FILE, dtype=str, keep_default_na=False)
+            raw = pd.read_csv(SCANS_FILE, dtype=str, keep_default_na=False)
+            for c in SCAN_COLS:
+                if c not in raw.columns:
+                    raw[c] = ""
+            return raw[SCAN_COLS].copy()
         except Exception:
             pass
     return pd.DataFrame(columns=SCAN_COLS)
@@ -282,6 +295,48 @@ def get_last_btc_tier(force_refresh=False):
     _SCAN_TIER_CACHE["tier"] = last_tier
     return last_tier
 
+def get_last_cron_scan_age_hours(force_refresh=False):
+    now_s = time.time()
+    if not force_refresh and _CRON_AGE_CACHE["ts"] > 0 and (now_s - _CRON_AGE_CACHE["ts"]) < READ_CACHE_TTL:
+        return _CRON_AGE_CACHE["age_h"]
+
+    sdf = load_scans()
+    age_h = None
+    if not sdf.empty and "time" in sdf.columns:
+        cron_df = sdf[sdf["scan_source"].astype(str).str.strip().str.lower() == "cron"] if "scan_source" in sdf.columns else sdf
+        if not cron_df.empty:
+            now_dt = now_utc()
+            for t_str in reversed(cron_df["time"].tolist()):
+                try:
+                    dt = datetime.fromisoformat(str(t_str).strip())
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    age_h = max(0.0, (now_dt - dt).total_seconds() / 3600.0)
+                    break
+                except Exception:
+                    continue
+
+    _CRON_AGE_CACHE["ts"] = now_s
+    _CRON_AGE_CACHE["age_h"] = age_h
+    return age_h
+
+def get_recent_empty_feed_stats(last_n=24):
+    sdf = load_scans()
+    if sdf.empty or "feed_rows_count" not in sdf.columns:
+        return 0, 0
+    cron_df = sdf[sdf["scan_source"].astype(str).str.strip().str.lower() == "cron"].copy()
+    valid = cron_df[cron_df["feed_rows_count"].astype(str).str.strip() != ""].tail(last_n)
+    if valid.empty:
+        return 0, 0
+    empty_cnt = 0
+    for val in valid["feed_rows_count"]:
+        try:
+            if int(float(str(val).strip())) == 0:
+                empty_cnt += 1
+        except Exception:
+            pass
+    return empty_cnt, int(len(valid))
+
 def log_scan_summary(scan_row):
     row_dict = {c: str(scan_row.get(c, "")) for c in SCAN_COLS}
     is_gs, _ = get_storage_status()
@@ -301,6 +356,35 @@ def log_scan_summary(scan_row):
 
     _SCAN_TIER_CACHE["ts"] = time.time()
     _SCAN_TIER_CACHE["tier"] = str(row_dict.get("btc_tier", "")).strip().upper() or None
+    if str(row_dict.get("scan_source", "")).strip().lower() == "cron":
+        _CRON_AGE_CACHE["ts"] = time.time()
+        _CRON_AGE_CACHE["age_h"] = 0.0
+
+def update_latest_scan_feed_count(scan_id, feed_count):
+    sid_target = str(scan_id or "").strip()
+    if not sid_target:
+        return
+    is_gs, _ = get_storage_status()
+    if is_gs:
+        try:
+            ws_s = _open_scans_worksheet()
+            headers, data_rows = _ensure_headers(ws_s, SCAN_COLS)
+            sid_idx = headers.index("scan_id")
+            fc_idx = headers.index("feed_rows_count")
+            fc_let = _col_letter(fc_idx + 1)
+            for row_num, s_row in enumerate(data_rows, start=2):
+                if len(s_row) > sid_idx and str(s_row[sid_idx]).strip() == sid_target:
+                    _gsheet_retry(lambda rn=row_num: ws_s.update(range_name=f"{fc_let}{rn}", values=[[str(feed_count)]], value_input_option="RAW"))
+                    break
+        except Exception:
+            pass
+    else:
+        sdf = load_scans()
+        if not sdf.empty and "scan_id" in sdf.columns:
+            mask = sdf["scan_id"].astype(str).str.strip() == sid_target
+            if mask.any():
+                sdf.loc[mask, "feed_rows_count"] = str(feed_count)
+                sdf.to_csv(SCANS_FILE, index=False)
 
 def _overwrite_small_tab(tab_name, cols_list, rows_dicts, local_file):
     is_gs, _ = get_storage_status()
@@ -367,7 +451,12 @@ def load_latest_feed(force_refresh=False):
     return _load_small_tab_cached("latest_feed", LATEST_FEED_COLS, LATEST_FEED_FILE, _FEED_CACHE, force_refresh=force_refresh)
 
 def load_category_stats(force_refresh=False):
-    return _load_small_tab_cached("category_stats", CAT_STATS_COLS, CAT_STATS_FILE, _STATS_CACHE, force_refresh=force_refresh)
+    df = _load_small_tab_cached("category_stats", CAT_STATS_COLS, CAT_STATS_FILE, _STATS_CACHE, force_refresh=force_refresh)
+    if not df.empty:
+        for col in ("avg_t1_r", "avg_t2_r", "avg_ctrl_r", "excess_r", "ci_lower", "ci_upper"):
+            if col in df.columns:
+                df[col] = df[col].astype(str).replace({"": "evidence insufficient", "nan": "evidence insufficient", "None": "evidence insufficient"})
+    return df
 
 def _append_rows_gsheet(new_df):
     ws = _open_worksheet()
@@ -384,6 +473,7 @@ def _append_rows_gsheet(new_df):
         _gsheet_retry(lambda: ws.add_rows(needed_rows - ws.row_count + 50))
     _gsheet_retry(lambda: ws.append_rows(rows_to_append, value_input_option="RAW"))
     _clear_read_cache()
+
 def preview_merge_restore(uploaded_df):
     if uploaded_df is None or uploaded_df.empty:
         return False, "اپ لوڈ کی گئی فائل خالی ہے۔", {}
@@ -615,6 +705,7 @@ def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
         merged = new_df if df.empty else pd.concat([df, new_df], ignore_index=True)
         _save_local(merged)
     return len(new_rows), skipped_invalid
+
 def refresh_open_trades(source_filter=None):
     is_gs, _ = get_storage_status()
     df = load(force_refresh=True)
@@ -831,3 +922,4 @@ def remove_already_archived_from_main(keep_days=7):
 
     _clear_read_cache()
     return True, f"تصدیق شدہ {len(del_indices)} آرکائیو قطاریں مرکزی شیٹ سے ہٹا دی گئیں۔"
+
