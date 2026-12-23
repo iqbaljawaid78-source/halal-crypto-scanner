@@ -179,6 +179,30 @@ def run_all_tests():
         assert rs_written_syms == ["STRONG_RS"]
         print(f"PASS Case 5: RS wired on 1h candles (eligible={f5['RS']['eligible']}, passed={f5['RS']['passed']}, written={rs_written_syms}).")
 
+        # Case 6: Cross-category coin deduplication & significant-digit price rounding
+        dup_cand = [{
+            "symbol": "UNI", "exchange": "Binance",
+            "entry": 4.4430000001, "sl": 4.376354999999999,
+            "t1": 4.514088000001, "t2": 4.5407459999999995,
+            "score": 5, "score_pts": "95 pts",
+            "actionable": True, "is_momentum": True, "mom_fresh_dist": 0.5,
+            "bearish_smart_ok": True, "good_rr": True, "vol_ratio_1h": 2.8, "flags": "",
+        }]
+        r6, _ = build_ranked_candidates(
+            live_results=dup_cand,
+            btc_1h_df=None,
+            btc_tier="BULLISH",
+            watchlist_coins=["UNI"],
+            scan_id="Synth-Dedup",
+            scan_time_iso="2026-12-23T05:00:00+00:00",
+            tickers_override={"UNI": {"price": 4.443, "pct_24h": 8.5}},
+            enrich_fn=lambda rd, ex: rd,
+        )
+        assert len(r6) == 1
+        assert "feed_cat_momentum" in r6[0]["flags"] and "feed_cat_top_movers" in r6[0]["flags"]
+        assert r6[0]["sl"] == 4.37635 and r6[0]["t2"] == 4.54075
+        print(f"PASS Case 6: Multi-category coin deduplicated (rows={len(r6)}, flags={r6[0]['flags']}, sl={r6[0]['sl']}, t2={r6[0]['t2']}).")
+
     print("ALL STEP 1 SYNTHETIC TESTS PASSED.")
 
 if __name__ == "__main__":
