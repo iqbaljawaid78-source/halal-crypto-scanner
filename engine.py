@@ -208,7 +208,6 @@ def evaluate_btc_guard(exchange_name="Binance", previous_tier=None):
         "btc_ema_state_4h": ema_4h_state,
     }
 
-    # Hysteresis-aware BTC Tier classification
     if pct_24h <= -6.0 or pct_4h <= -3.5 or (c4 < e50_4 and rsi4 < 34.0):
         tier = "TIER3_CRASH"
         status = f"TIER 3 CRASH ({pct_24h:+.2f}% 24h | 4h RSI {rsi4:.1f}) — Entries Locked"
@@ -231,7 +230,6 @@ def evaluate_btc_guard(exchange_name="Binance", previous_tier=None):
     tier = "TIER1_MILD"
     status = f"TIER 1 MILD BEARISH ({pct_24h:+.2f}% 24h | 4h RSI {rsi4:.1f})"
     return False, tier, status, metrics, df1
-
 def analyze_coin(
     symbol,
     exchange_name="Binance",
@@ -275,7 +273,6 @@ def analyze_coin(
 
     pct_24h = ((float(dfc1["close"].iloc[-1]) / float(dfc1["close"].iloc[-25])) - 1.0) * 100.0 if len(dfc1) >= 25 else 0.0
 
-    # 5-point confluence scoring (Max 100 pts)
     score = 0
     pts = 0
     if c15 > e20_15 and e20_15 > e50_15:
@@ -306,6 +303,14 @@ def analyze_coin(
     tp2_pct_val = round((t2_net + total_fee) * 100.0, 2)
     tp1 = entry * (1.0 + (tp1_pct_val / 100.0))
     tp2 = entry * (1.0 + (tp2_pct_val / 100.0))
+
+    # Momentum & MOM2 precomputed target/stop levels for paper_ui compatibility
+    mom_sl = entry * (1.0 - 0.015)
+    mom_t1 = entry * (1.0 + 0.010 + total_fee)
+    mom_t2 = entry * (1.0 + 0.015 + total_fee)
+    mom2_sl = entry * (1.0 - 0.010)
+    mom2_t1 = entry * (1.0 + 0.012 + total_fee)
+    mom2_t2 = entry * (1.0 + 0.018 + total_fee)
 
     rr_ratio = (t1_net * 100.0) / sl_pct_val if sl_pct_val > 0 else 0.0
     good_rr = rr_ratio >= 0.70
@@ -356,6 +361,12 @@ def analyze_coin(
         "t2": tp2,
         "tp2_pct": tp2_pct_val,
         "tp2_net": round(t2_net * 100.0, 2),
+        "mom_sl": mom_sl,
+        "mom_t1": mom_t1,
+        "mom_t2": mom_t2,
+        "mom2_sl": mom2_sl,
+        "mom2_t1": mom2_t1,
+        "mom2_t2": mom2_t2,
         "qty": qty,
         "est_h": est_h,
         "est_hours": est_h,
