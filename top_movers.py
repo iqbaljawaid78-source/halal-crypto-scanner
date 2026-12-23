@@ -5,10 +5,15 @@ from cache_shim import cache_data
 from helpers import fmt_price
 import paper_store as ps
 
-def enrich_movers(df, **kw):
+def enrich_movers(df, exchange_name="Binance"):
     import movers_enrich as _me
     fn = getattr(_me, "enrich_movers", getattr(_me, "enrich_top_movers", getattr(_me, "enrich", None)))
-    return fn(df, **kw) if callable(fn) else df
+    if not callable(fn):
+        return df
+    try:
+        return fn(df, exchange_name)
+    except TypeError:
+        return fn(df)
 
 session = requests.Session()
 session.headers.update({"User-Agent": "Mozilla/5.0"})
