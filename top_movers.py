@@ -4,7 +4,11 @@ import pandas as pd
 from datetime import datetime, timezone
 from cache_shim import cache_data
 from helpers import fmt_price
-from movers_enrich import enrich_movers
+import movers_enrich as _me
+enrich_movers = getattr(
+    _me, "enrich_movers",
+    getattr(_me, "enrich_top_movers", getattr(_me, "enrich", lambda df, **kw: df))
+)
 import paper_store as ps
 
 session = requests.Session()
