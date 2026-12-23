@@ -1,326 +1,221 @@
 import streamlit as st
-import pandas as pd
 import requests
-from datetime import datetime, timezone, timedelta
-from concurrent.futures import ThreadPoolExecutor, as_completed
-import movers_enrich
+import pandas as pd
+from datetime import datetime, timezone
+from cache_shim import cache_data
+from helpers import fmt_price
+from movers_enrich import enrich_movers
 import paper_store as ps
-from engine import get_klines, calc_indicators_closed, MODEL_VERSION
-from market_health import dead_reason, normalize_1h
-from helpers import safe_sl
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-    "Accept": "application/json"
-}
+session = requests.Session()
+session.headers.update({"User-Agent": "Mozilla/5.0"})
 
-PKT = timezone(timedelta(hours=5))
-
-def format_mover_price(price):
-    try:
-        p = float(price)
-        if p == 0:
-            return "0.00"
-        if p >= 1000:
-            return f"{p:,.2f}"
-        elif p >= 1:
-            return f"{p:,.4f}"
-        elif p >= 0.01:
-            return f"{p:,.5f}"
-        else:
-            return f"{p:,.8f}".rstrip('0').rstrip('.')
-    except Exception:
-        return str(price)
-
-@st.cache_data(ttl=60)
-def fetch_24h_tickers(exchange_name):
-    tickers = {}
-    errors = []
-    fetched_pkt = datetime.now(PKT).strftime("%d %b %Y, %I:%M:%S %p")
-
+@cache_data(ttl=120)
+def _fetch_24h_tickers(exchange_name):
     if exchange_name == "Binance":
-        b_urls = [
-            "https://data-api." + "binance" + ".vision/api/v3/ticker/24hr",
-            "https://api1." + "binance" + ".com/api/v3/ticker/24hr",
-            "https://api." + "binance" + ".com/api/v3/ticker/24hr"
-        ]
-        for url in b_urls:
-            try:
-                resp = requests.get(url, headers=HEADERS, timeout=10)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    if isinstance(data, list) and len(data) > 0:
-                        for item in data:
-                            sym = item.get("symbol", "")
-                            if sym.endswith("USDT"):
-                                coin = sym[:-4]
-                                tickers[coin] = {
-                                    "price": float(item.get("lastPrice", 0) or 0),
-                                    "chg24": float(item.get("priceChangePercent", 0) or 0),
-                                    "vol_usdt": float(item.get("quoteVolume", 0) or 0),
-                                    "high24": float(item.get("highPrice", 0) or 0),
-                                    "low24": float(item.get("lowPrice", 0) or 0),
-                                }
-                        break
-                else:
-                    errors.append(f"HTTP {resp.status_code}")
-            except Exception as e:
-                errors.append(str(e))
+        u = "https://data-api." + "binance.vision" + "/api/v3/ticker/24hr"
+        try:
+            r = session.get(u, timeout=6)
+            if r.status_code == 200:
+                out = {}
+                for item in r.json():
+                    sym = str(item.get("symbol", ""))
+                    if sym.endswith("USDT"):
+                        base = sym[:-4]
+                        try:
+                            out[base] = {
+                                "price": float(item.get("lastPrice", 0)),
+                                "pct_24h": float(item.get("priceChangePercent", 0)),
+                                "q_vol": float(item.get("quoteVolume", 0)),
+                            }
+                        except (ValueError, TypeError):
+                            pass
+                return out
+        except Exception:
+            return {}
 
     elif exchange_name == "KuCoin":
-        url = "https://api." + "kucoin" + ".com/api/v1/market/allTickers"
+        u = "https://api." + "kucoin" + ".com/api/v1/market/allTickers"
         try:
-            resp = requests.get(url, headers=HEADERS, timeout=12)
-            if resp.status_code == 200:
-                data = resp.json().get("data", {}).get("ticker", [])
-                for item in data:
-                    sym = item.get("symbol", "")
+            r = session.get(u, timeout=6)
+            if r.status_code == 200:
+                tickers = r.json().get("data", {}).get("ticker", [])
+                out = {}
+                for t in tickers:
+                    sym = str(t.get("symbol", ""))
                     if sym.endswith("-USDT"):
-                        coin = sym[:-5]
-                        tickers[coin] = {
-                            "price": float(item.get("last", 0) or 0),
-                            "chg24": float(item.get("changeRate", 0) or 0) * 100,
-                            "vol_usdt": float(item.get("volValue", 0) or 0),
-                            "high24": float(item.get("high", 0) or 0),
-                            "low24": float(item.get("low", 0) or 0),
-                        }
-            else:
-                errors.append(f"HTTP {resp.status_code}")
-        except Exception as e:
-            errors.append(str(e))
+                        base = sym[:-5]
+                        try:
+                            out[base] = {
+                                "price": float(t.get("last", 0)),
+                                "pct_24h": float(t.get("changeRate", 0)) * 100.0,
+                                "q_vol": float(t.get("volValue", 0)),
+                            }
+                        except (ValueError, TypeError):
+                            pass
+                return out
+        except Exception:
+            return {}
 
     elif exchange_name == "MEXC":
-        url = "https://api." + "mexc" + ".com/api/v3/ticker/24hr"
+        u = "https://api." + "mexc" + ".com/api/v3/ticker/24hr"
         try:
-            resp = requests.get(url, headers=HEADERS, timeout=12)
-            if resp.status_code == 200:
-                data = resp.json()
-                for item in data:
-                    sym = item.get("symbol", "")
+            r = session.get(u, timeout=6)
+            if r.status_code == 200:
+                out = {}
+                for item in r.json():
+                    sym = str(item.get("symbol", ""))
                     if sym.endswith("USDT"):
-                        coin = sym[:-4]
-                        pct = float(item.get("priceChangePercent", 0) or 0)
-                        if abs(pct) < 1:
-                            pct = pct * 100
-                        tickers[coin] = {
-                            "price": float(item.get("lastPrice", 0) or 0),
-                            "chg24": pct,
-                            "vol_usdt": float(item.get("quoteVolume", 0) or 0),
-                            "high24": float(item.get("highPrice", 0) or 0),
-                            "low24": float(item.get("lowPrice", 0) or 0),
-                        }
-            else:
-                errors.append(f"HTTP {resp.status_code}")
-        except Exception as e:
-            errors.append(str(e))
+                        base = sym[:-4]
+                        try:
+                            out[base] = {
+                                "price": float(item.get("lastPrice", 0)),
+                                "pct_24h": float(item.get("priceChangePercent", 0)),
+                                "q_vol": float(item.get("quoteVolume", 0)),
+                            }
+                        except (ValueError, TypeError):
+                            pass
+                return out
+        except Exception:
+            return {}
 
-    return tickers, errors, fetched_pkt
+    return {}
+def _build_top_movers_df(watchlist_coins, exchange_name, last_signals):
+    tickers = _fetch_24h_tickers(exchange_name)
+    if not tickers:
+        return pd.DataFrame()
 
-@st.cache_data(ttl=120)
-def fetch_1h_health_and_rsi(symbol, exchange_name):
-    df1h = get_klines(symbol, "1h", exchange_name, 75)
-    if df1h is None or len(df1h) < 35:
-        return "inactive (no 1h feed)", None, None, None
-    h1_closed = normalize_1h(df1h.iloc[:-1])
-    d_reason = dead_reason(h1_closed)
-    if d_reason and d_reason != "new listing":
-        return d_reason, None, None, None
-    _, _, _, rsi1h, atr1h, adx1h = calc_indicators_closed(df1h)
-    return None, round(float(rsi1h), 1), float(atr1h), round(float(adx1h), 1)
-def _build_top_trade_sig(row, exchange_name, fee_pct, t1_net, t2_net, btc_bearish):
-    entry = float(row["price"])
-    atr1h = row.get("atr1h") or (entry * 0.015)
-    atr1h_pct = round((atr1h / entry) * 100, 3) if entry > 0 else 0.0
-    raw_sl = entry - (atr1h * 1.5)
-    sl, _ = safe_sl(entry, raw_sl)
-    fee_dec = fee_pct / 100.0
-    t1 = entry * (1 + t1_net + fee_dec)
-    t2 = entry * (1 + t2_net + fee_dec)
-    est_h = round((t2 - entry) / atr1h, 1) if atr1h > 0 else 4.0
-    return {
-        "symbol": row["symbol"],
-        "exchange": exchange_name,
-        "entry": entry,
-        "sl": sl,
-        "t1": t1,
-        "t2": t2,
-        "est_hours": est_h,
-        "est_hours_alt": est_h,
-        "score_n": row.get("score_n", 0),
-        "score_pts": row.get("score_pts", "TOP"),
-        "tier": row.get("tier", "TOP"),
-        "btc_state": "BEARISH" if btc_bearish else "BULLISH",
-        "vol_ratio": "",
-        "flags": str(row.get("flags", "")).replace(" ", ";"),
-        "rsi_15m": "",
-        "adx_1h": row.get("adx_1h", ""),
-        "atr1h_pct": atr1h_pct,
-        "model_version": MODEL_VERSION,
-    }
+    sig_map = {str(s.get("symbol", "")).upper(): s for s in (last_signals or [])}
+    rows = []
+    for coin in watchlist_coins:
+        sym = str(coin).strip().upper()
+        t = tickers.get(sym)
+        if not t or t["price"] <= 0 or t["q_vol"] <= 0:
+            continue
+        s = sig_map.get(sym, {})
+        rows.append({
+            "symbol": sym,
+            "price": t["price"],
+            "pct_24h": t["pct_24h"],
+            "q_vol": t["q_vol"],
+            "score": int(s.get("score", 0)) if s else 0,
+            "score_pts": s.get("score_pts", "—"),
+            "rsi_15m": s.get("rsi_15m", None),
+            "rsi_1h": s.get("rsi_1h", None),
+            "adx_1h": s.get("adx_1h", None),
+            "vol_ratio": s.get("vol_ratio", None),
+            "entry": s.get("entry", t["price"]),
+            "sl": s.get("sl", t["price"] * 0.985),
+            "t1": s.get("t1", t["price"] * 1.016),
+            "t2": s.get("t2", t["price"] * 1.022),
+            "est_hours": s.get("est_hours", 4.0),
+            "est_hours_alt": s.get("est_hours_alt", 4.0),
+            "vol_ratio_1h": s.get("vol_ratio_1h", ""),
+            "vol_pct_1h": s.get("vol_pct_1h", ""),
+            "passed_filters": s.get("passed_filters", "no"),
+            "filter_reason": s.get("filter_reason", "top_mover"),
+            "atr1h_pct": s.get("atr1h_pct", ""),
+            "model_version": s.get("model_version", "v3-20261219"),
+        })
 
-def _render_mover_table_and_actions(df_sub, tab_key, exchange_name, capital, fee_pct, t1_net, t2_net, btc_bearish, allow_risky):
-    disp = pd.DataFrame()
-    disp["Coin"] = df_sub["symbol"]
-    disp["Price"] = df_sub["price"].apply(format_mover_price)
-    disp["24h Change"] = df_sub["chg24"].apply(lambda x: f"🟢 +{x:.2f}%" if x > 0 else f"🔴 {x:.2f}%")
-    disp["vs BTC"] = df_sub["vs_btc"].apply(lambda x: f"{x:+.2f}%")
-    disp["from 24h high %"] = df_sub["from_high"].apply(lambda x: f"{x:.2f}%" if pd.notnull(x) else "—")
-    disp["from 24h low %"] = df_sub["from_low"].apply(lambda x: f"+{x:.2f}%" if pd.notnull(x) else "—")
-    disp["RSI(1h)"] = df_sub["rsi_1h"].apply(lambda x: f"{x:.1f}" if pd.notnull(x) else "—")
-    disp["flags"] = df_sub["flags"].replace("", "—")
-    disp["Main Score"] = df_sub["main_score"]
-    disp["Volume ($)"] = df_sub["vol_usdt"].apply(lambda x: f"${x:,.0f}")
+    if not rows:
+        return pd.DataFrame()
+    return enrich_movers(pd.DataFrame(rows), exchange_name=exchange_name)
+def _render_mover_table_and_actions(df_sub, mode_key, exchange_name, capital, fee_pct, t1_net, t2_net, btc_bearish, allow_risky, btc_tier="UNKNOWN"):
+    if df_sub.empty:
+        st.info("اس کیٹیگری میں ابھی کوئی کوائن دستیاب نہیں۔")
+        return
 
-    st.dataframe(disp, use_container_width=True, hide_index=True)
+    disp_rows = []
+    for _, r in df_sub.iterrows():
+        p24 = float(r.get("pct_24h", 0))
+        p1h = r.get("pct_1h", None)
+        p4h = r.get("pct_4h", None)
+        p24h_c = r.get("pct_24h_c", p24)
+        rsi1h = r.get("rsi_1h", None)
+        flags = str(r.get("flags", "")).strip()
+
+        disp_rows.append({
+            "Coin": r["symbol"],
+            "Price": fmt_price(r["price"]),
+            "24h %": f"{p24:+.2f}%",
+            "1h %": f"{float(p1h):+.2f}%" if pd.notnull(p1h) else "—",
+            "4h %": f"{float(p4h):+.2f}%" if pd.notnull(p4h) else "—",
+            "24h Close %": f"{float(p24h_c):+.2f}%" if pd.notnull(p24h_c) else "—",
+            "RSI(1h)": f"{float(rsi1h):.1f}" if pd.notnull(rsi1h) else "—",
+            "Flags": flags if flags else "—",
+            "Score": f"{int(r['score'])}/5 ({r['score_pts']})" if int(r["score"]) > 0 else "—",
+            "24h Vol": f"${float(r['q_vol']):,.0f}",
+        })
+
+    st.dataframe(pd.DataFrame(disp_rows), use_container_width=True, hide_index=True)
+
+    if btc_bearish and not allow_risky:
+        st.warning("⚠️ BTC Guard بیئرش ہے — ٹاپ موورز سے پریکٹس ٹریڈ شروع کرنے کے لیے اوپر Override چیک باکس آن کریں۔")
+        return
 
     st.markdown("##### 🎯 پریکٹس ٹریڈ شروع کریں")
-    for idx, r in df_sub.iterrows():
-        raw_flags = str(r.get("flags", ""))
-        is_risky = any(f in raw_flags for f in ("thin", "spike-fade", "extended"))
-        blocked = is_risky and (not allow_risky)
+    coin_choices = df_sub["symbol"].tolist()
+    sel_coin = st.selectbox("کوائن منتخب کریں:", coin_choices, key=f"tm_sel_{mode_key}")
+    sel_row = df_sub[df_sub["symbol"] == sel_coin].iloc[0]
 
-        sig = _build_top_trade_sig(r, exchange_name, fee_pct, t1_net, t2_net, btc_bearish)
-        levels_txt = (
-            f"Buy `{format_mover_price(sig['entry'])}` | "
-            f"SL `{format_mover_price(sig['sl'])}` | "
-            f"T1 `{format_mover_price(sig['t1'])}` | "
-            f"T2 `{format_mover_price(sig['t2'])}`"
+    entry_p = float(sel_row["entry"])
+    sl_p = float(sel_row["sl"]) if float(sel_row["sl"]) < entry_p else entry_p * 0.985
+    t1_p = float(sel_row["t1"]) if float(sel_row["t1"]) > entry_p else entry_p * (1 + t1_net + (fee_pct / 100.0))
+    t2_p = float(sel_row["t2"]) if float(sel_row["t2"]) > t1_p else entry_p * (1 + t2_net + (fee_pct / 100.0))
+
+    c1, c2 = st.columns([3, 1.2])
+    with c1:
+        st.caption(
+            f"**{sel_coin}** · `{float(sel_row['pct_24h']):+.2f}%` · `{int(sel_row['score'])}/5` ({sel_row['score_pts']})  |  "
+            f"Buy `{fmt_price(entry_p)}` | SL `{fmt_price(sl_p)}` | T1 `{fmt_price(t1_p)}` | T2 `{fmt_price(t2_p)}`"
         )
-
-        c1, c2, c3 = st.columns([3.0, 2.5, 1.5])
-        c1.markdown(f"**{r['symbol']}** · `{r['chg24']:+.2f}%` · اسکور: {r['main_score']}  \n{levels_txt}")
-        c2.caption(f"نشان: `{raw_flags if raw_flags else 'کوئی نہیں'}` | RSI(1h): `{r['rsi_1h'] if pd.notnull(r['rsi_1h']) else '—'}`")
-        if c3.button("▶ Start practice trade", key=f"top_pt_{tab_key}_{r['symbol']}", disabled=blocked, use_container_width=True):
+    with c2:
+        if st.button("▶ Start practice trade", key=f"tm_btn_{mode_key}", use_container_width=True):
+            sig = {
+                "symbol": sel_coin,
+                "exchange": exchange_name,
+                "entry": entry_p,
+                "sl": sl_p,
+                "t1": t1_p,
+                "t2": t2_p,
+                "est_hours": sel_row.get("est_hours", 4.0),
+                "est_hours_alt": sel_row.get("est_hours_alt", 4.0),
+                "score_n": int(sel_row.get("score", 0)),
+                "score_pts": str(sel_row.get("score_pts", "—")),
+                "tier": f"{int(sel_row.get('score', 0))}/5",
+                "btc_state": "BEARISH" if btc_bearish else "BULLISH",
+                "btc_tier": btc_tier,
+                "vol_ratio": sel_row.get("vol_ratio", ""),
+                "vol_ratio_1h": sel_row.get("vol_ratio_1h", ""),
+                "vol_pct_1h": sel_row.get("vol_pct_1h", ""),
+                "passed_filters": sel_row.get("passed_filters", "no"),
+                "filter_reason": sel_row.get("filter_reason", "top_mover"),
+                "flags": sel_row.get("flags", ""),
+                "rsi_15m": sel_row.get("rsi_15m", ""),
+                "adx_1h": sel_row.get("adx_1h", ""),
+                "atr1h_pct": sel_row.get("atr1h_pct", ""),
+                "model_version": sel_row.get("model_version", "v3-20261219"),
+            }
             ok, msg = ps.add_trade(sig, capital, fee_pct, override_used=btc_bearish, source="TOP")
             (st.success if ok else st.warning)(msg)
 
-def render_top_movers_tab(halal_coins, exchange_name="Binance", btc_bearish=False, last_signals=None, capital=100.0, fee_pct=0.20, t1_net=0.014, t2_net=0.02):
-    st.subheader(f"🚀 Top Movers — {exchange_name}")
-
-    if btc_bearish:
-        st.warning("⚠️ مارکیٹ کمزور ہے، اس لیے بریک آؤٹ ناکام ہونے کا خطرہ زیادہ ہے۔")
-
-    c_btn, c_vol, c_time = st.columns([1.2, 2.5, 2.3])
-    with c_btn:
-        if st.button("🔄 ریفریش ڈیٹا", key="refresh_movers", use_container_width=True):
-            fetch_24h_tickers.clear()
-            fetch_1h_health_and_rsi.clear()
-    with c_vol:
-        min_vol = st.slider("minimum 24h volume (USDT)", min_value=0, max_value=10_000_000, value=1_000_000, step=100_000, key="tm_min_vol")
-
-    with st.spinner(f"{exchange_name} سے لائیو ڈیٹا حاصل کیا جا رہا ہے..."):
-        all_tickers, errors, fetched_pkt = fetch_24h_tickers(exchange_name)
-
-    with c_time:
-        st.caption(f"🕒 آخری ریفریش (پاکستان وقت): **{fetched_pkt}**")
-
-    if not all_tickers:
-        st.warning("اس وقت ایکسچینج سے ڈیٹا موصول نہیں ہو سکا۔ ریفریش بٹن دبائیں۔")
-        if errors:
-            st.caption(f"تکنیکی تفصیل: {errors[0]}")
+def render_top_movers_tab(watchlist_coins, exchange_name="Binance", btc_bearish=False, last_signals=None, capital=100.0, fee_pct=0.2, t1_net=0.014, t2_net=0.02, btc_tier="UNKNOWN"):
+    st.markdown(f"#### 🚀 Top Movers — Shariah Watchlist ({exchange_name})")
+    df_all = _build_top_movers_df(watchlist_coins, exchange_name, last_signals)
+    if df_all.empty:
+        st.info("ٹاپ موورز ڈیٹا فی الحال دستیاب نہیں۔")
         return
 
-    btc_chg24 = float(all_tickers.get("BTC", {}).get("chg24", 0.0))
-    sig_map = {s["symbol"]: s for s in (last_signals or []) if s.get("symbol")}
-    clean_watchlist = set(c.strip().upper().replace("USDT", "").replace("/USDT", "") for c in halal_coins if c.strip())
+    allow_risky = False
+    if btc_bearish:
+        allow_risky = st.checkbox("Override BTC Guard for Top Movers practice entries", key="tm_override_btc")
 
-    my_raw = []
-    outside_raw = []
+    gainers_df = df_all[df_all["pct_24h"] > 0].sort_values(by="pct_24h", ascending=False).head(15)
+    losers_df = df_all[df_all["pct_24h"] < 0].sort_values(by="pct_24h", ascending=True).head(15)
 
-    for sym, d in all_tickers.items():
-        if d["price"] <= 0 or d["vol_usdt"] < min_vol:
-            continue
-        item = {
-            "symbol": sym,
-            "price": d["price"],
-            "chg24": d["chg24"],
-            "vol_usdt": d["vol_usdt"],
-            "high24": d["high24"],
-            "low24": d["low24"],
-        }
-        if sym in clean_watchlist:
-            my_raw.append(item)
-        else:
-            outside_raw.append(item)
-
-    if not my_raw:
-        st.warning(f"آپ کی فہرست کا کوئی کوائن ${min_vol:,.0f} کم از کم والیوم کی شرط پر پورا نہیں اترا۔")
-    else:
-        enriched_my = movers_enrich.enrich(my_raw, btc_chg24, min_vol=min_vol)
-
-        by_gain = sorted(enriched_my, key=lambda x: x["chg24"], reverse=True)[:15]
-        by_vol = sorted(enriched_my, key=lambda x: x["vol_usdt"], reverse=True)[:15]
-        cand_syms = list({r["symbol"] for r in (by_gain + by_vol)})
-
-        health_map = {}
-        with ThreadPoolExecutor(max_workers=10) as ex:
-            futs = {ex.submit(fetch_1h_health_and_rsi, s, exchange_name): s for s in cand_syms}
-            for f in as_completed(futs):
-                s = futs[f]
-                try:
-                    health_map[s] = f.result()
-                except Exception:
-                    health_map[s] = (None, None, None, None)
-
-        final_rows = []
-        for r in enriched_my:
-            sym = r["symbol"]
-            d_reason, rsi_1h, atr_1h, adx_1h = health_map.get(sym, (None, None, None, None))
-            if d_reason:
-                continue
-            r["rsi_1h"] = rsi_1h
-            r["atr1h"] = atr_1h
-            r["adx_1h"] = adx_1h
-            if rsi_1h is not None and rsi_1h > 70:
-                r["flags"] = (r["flags"] + " hot").strip()
-
-            msig = sig_map.get(sym)
-            if msig:
-                r["main_score"] = f"{msig['score_n']}/5 ({msig['score_pts']})"
-                r["score_n"] = msig["score_n"]
-                r["score_pts"] = msig["score_pts"]
-                r["tier"] = msig.get("tier", f"{msig['score_n']}/5")
-            else:
-                r["main_score"] = "—"
-                r["score_n"] = 0
-                r["score_pts"] = "TOP"
-                r["tier"] = "TOP"
-            final_rows.append(r)
-
-        if final_rows:
-            df_my = pd.DataFrame(final_rows)
-            allow_risky = st.checkbox(
-                "⚠️ خطرے کے نشان والے کوائنز پر پریکٹس ٹریڈ کی اجازت دیں",
-                value=False,
-                key="tm_allow_risky"
-            )
-
-            tab_gainers, tab_volume = st.tabs(["ٹاپ گینرز", "زیادہ والیم"])
-
-            with tab_gainers:
-                gainers_df = df_my.sort_values(by="chg24", ascending=False).head(15).reset_index(drop=True)
-                _render_mover_table_and_actions(gainers_df, "gain", exchange_name, capital, fee_pct, t1_net, t2_net, btc_bearish, allow_risky)
-
-            with tab_volume:
-                vol_df = df_my.sort_values(by="vol_usdt", ascending=False).head(15).reset_index(drop=True)
-                _render_mover_table_and_actions(vol_df, "vol", exchange_name, capital, fee_pct, t1_net, t2_net, btc_bearish, allow_risky)
-
-    st.divider()
-    with st.expander(f"Outside my list (not screened) — ({len(outside_raw)} pairs)"):
-        st.warning("not screened, check before trading")
-        if outside_raw:
-            out_enriched = movers_enrich.enrich(outside_raw, btc_chg24, min_vol=min_vol)
-            out_df = pd.DataFrame(out_enriched).sort_values(by="chg24", ascending=False).head(30)
-            o_disp = pd.DataFrame()
-            o_disp["Coin"] = out_df["symbol"]
-            o_disp["Status"] = "not screened, check before trading"
-            o_disp["Price"] = out_df["price"].apply(format_mover_price)
-            o_disp["24h Change"] = out_df["chg24"].apply(lambda x: f"{x:+.2f}%")
-            o_disp["vs BTC"] = out_df["vs_btc"].apply(lambda x: f"{x:+.2f}%")
-            o_disp["from 24h high %"] = out_df["from_high"].apply(lambda x: f"{x:.2f}%" if pd.notnull(x) else "—")
-            o_disp["from 24h low %"] = out_df["from_low"].apply(lambda x: f"+{x:.2f}%" if pd.notnull(x) else "—")
-            o_disp["flags"] = out_df["flags"].replace("", "—")
-            o_disp["Volume ($)"] = out_df["vol_usdt"].apply(lambda x: f"${x:,.0f}")
-            st.dataframe(o_disp, use_container_width=True, hide_index=True)
-        else:
-            st.info("اس والیوم فلٹر پر فہرست سے باہر کوئی پیئر نہیں ملا۔")
+    t_gain, t_loss = st.tabs(["📈 Top Gainers (24h)", "📉 Top Losers (24h)"])
+    with t_gain:
+        _render_mover_table_and_actions(gainers_df, "gain", exchange_name, capital, fee_pct, t1_net, t2_net, btc_bearish, allow_risky, btc_tier=btc_tier)
+    with t_loss:
+        _render_mover_table_and_actions(losers_df, "loss", exchange_name, capital, fee_pct, t1_net, t2_net, btc_bearish, allow_risky, btc_tier=btc_tier)
