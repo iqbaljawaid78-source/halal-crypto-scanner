@@ -92,7 +92,6 @@ def _enrich_mover_headless(row_dict, exchange_name="Binance"):
     except Exception:
         pass
     return row_dict
-
 FEED_RANK_CONFIG = {
     "DATA_REORDER_ENABLED": False,
     "MIN_SAMPLE_N": 30,
@@ -347,28 +346,31 @@ def _extract_feed_cat(flags_str):
             return p[len("feed_cat_"):]
     return ""
 
+def _insufficient_stat_row(cat, tg, min_n, n_trades, updated_at_iso):
+    return {
+        "category": cat,
+        "btc_tier_group": tg,
+        "n_blocks": 0,
+        "blocks_missing_to_30": min_n,
+        "n_trades": n_trades,
+        "avg_t1_r": "evidence insufficient",
+        "avg_t2_r": "evidence insufficient",
+        "avg_ctrl_r": "evidence insufficient",
+        "excess_r": "evidence insufficient",
+        "ci_lower": "evidence insufficient",
+        "ci_upper": "evidence insufficient",
+        "positive_weeks_streak": 0,
+        "updated_at": updated_at_iso,
+    }
+
 def compute_category_stats(all_trades_df, updated_at_iso=""):
     min_n = int(FEED_RANK_CONFIG["MIN_SAMPLE_N"])
     if all_trades_df is None or all_trades_df.empty:
-        rows = []
-        for cat in CATEGORY_LABELS.keys():
-            for tg in TIER_GROUPS:
-                rows.append({
-                    "category": cat,
-                    "btc_tier_group": tg,
-                    "n_blocks": 0,
-                    "blocks_missing_to_30": min_n,
-                    "n_trades": 0,
-                    "avg_t1_r": "",
-                    "avg_t2_r": "",
-                    "avg_ctrl_r": "",
-                    "excess_r": "evidence insufficient",
-                    "ci_lower": "",
-                    "ci_upper": "",
-                    "positive_weeks_streak": 0,
-                    "updated_at": updated_at_iso,
-                })
-        return rows
+        return [
+            _insufficient_stat_row(cat, tg, min_n, 0, updated_at_iso)
+            for cat in CATEGORY_LABELS.keys()
+            for tg in TIER_GROUPS
+        ]
 
     df = all_trades_df.copy()
     closed = df[df["status"].isin(["TP", "BE", "SL", "EXPIRED"])].copy()
@@ -430,21 +432,7 @@ def compute_category_stats(all_trades_df, updated_at_iso=""):
             n_trades = int(len(sub))
 
             if n_blocks == 0:
-                out_rows.append({
-                    "category": cat,
-                    "btc_tier_group": tg,
-                    "n_blocks": 0,
-                    "blocks_missing_to_30": min_n,
-                    "n_trades": n_trades,
-                    "avg_t1_r": "",
-                    "avg_t2_r": "",
-                    "avg_ctrl_r": "",
-                    "excess_r": "evidence insufficient",
-                    "ci_lower": "",
-                    "ci_upper": "",
-                    "positive_weeks_streak": 0,
-                    "updated_at": updated_at_iso,
-                })
+                out_rows.append(_insufficient_stat_row(cat, tg, min_n, n_trades, updated_at_iso))
                 continue
 
             mean_ex = float(np.mean(block_excess))
@@ -455,7 +443,7 @@ def compute_category_stats(all_trades_df, updated_at_iso=""):
                 ci_low = round(mean_ex - margin, 4)
                 ci_high = round(mean_ex + margin, 4)
             else:
-                ci_low, ci_high = "", ""
+                ci_low, ci_high = "evidence insufficient", "evidence insufficient"
 
             out_rows.append({
                 "category": cat,
