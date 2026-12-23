@@ -97,6 +97,7 @@ def fetch_1h_health_and_rsi(symbol, exchange_name="Binance"):
     return round(pct_1h, 2), round(pct_24h, 2), round(float(rsi1), 1)
 
 def _build_mover_sig(row, exchange_name, btc_bearish, fee_pct, t1_net, t2_net, btc_tier="UNKNOWN"):
+    _build_top_trade_sig = _build_mover_sig
     ep = float(row.get("entry") or row.get("price") or 0.0)
     sl_p = float(row.get("sl") or 0.0)
     if sl_p <= 0 or sl_p >= ep:
