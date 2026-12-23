@@ -2,7 +2,8 @@ name: Hourly Headless Scan & Trade Refresh
 
 on:
   schedule:
-    - cron: "17,47 * * * *"
+    - cron: "17 * * * *"
+    - cron: "47 */3 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -33,7 +34,7 @@ jobs:
           python test_feed_step1.py
 
       - name: Step A - Refresh Open Paper Trades
-        if: always()
+        if: ${{ !cancelled() }}
         continue-on-error: true
         env:
           GSHEET_URL: ${{ secrets.GSHEET_URL }}
@@ -41,7 +42,7 @@ jobs:
         run: python .github/scripts/run_cron.py --step refresh
 
       - name: Step B - Hourly Headless Scan & Write Feed Tabs
-        if: always()
+        if: ${{ !cancelled() }}
         continue-on-error: true
         env:
           GSHEET_URL: ${{ secrets.GSHEET_URL }}
@@ -49,5 +50,5 @@ jobs:
         run: python .github/scripts/run_cron.py --step scan
 
       - name: Step C - Final Gatekeeper Summary
-        if: always()
+        if: ${{ !cancelled() }}
         run: python .github/scripts/run_cron.py --step summary
