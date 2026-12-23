@@ -1,0 +1,259 @@
+import argparse
+import ast
+import json
+import math
+import os
+import sys
+import time
+import traceback
+from datetime import datetime, timezone
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+import paper_store as ps
+from scan_runner import run_watchlist_scan
+from feed_builder import build_ranked_candidates, compute_category_stats
+
+STATE_FILE = "/tmp/cron_step_state.json"
+
+def _load_state():
+    if os.path.exists(STATE_FILE):
+        try:
+            with open(STATE_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+def _save_state(data):
+    st = _load_state()
+    st.update(data)
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(st, f)
+
+def load_watchlist_without_streamlit():
+    ui_path = os.path.join(ROOT_DIR, "ui_layout.py")
+    with open(ui_path, "r", encoding="utf-8") as f:
+        tree = ast.parse(f.read(), filename=ui_path)
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "HALAL_COINS_LIST":
+                    return ast.literal_eval(node.value)
+    raise RuntimeError("HALAL_COINS_LIST not found in ui_layout.py")
+
+def step_refresh():
+    t0 = time.time()
+    ok, status = ps.get_storage_status()
+    print(f"Storage status: {status}")
+    if not ok:
+        _save_state({"refresh_ok": False, "refresh_reason": "Storage is not Google Sheets"})
+        print("ERROR: Storage is not Google Sheets.")
+        return 1
+
+    try:
+        df_before = ps.load(force_refresh=True)
+        now_dt = datetime.now(timezone.utc)
+        open_total = 0
+        open_older_15m = 0
+        if not df_before.empty:
+            open_df = df_before[df_before["status"] == "OPEN"]
+            open_total = int(len(open_df))
+            for _, r in open_df.iterrows():
+                try:
+                    op_dt = datetime.fromisoformat(str(r.get("opened_at", "")).strip())
+                    if op_dt.tzinfo is None:
+                        op_dt = op_dt.replace(tzinfo=timezone.utc)
+                    if (now_dt - op_dt).total_seconds() > 900:
+                        open_older_15m += 1
+                except Exception:
+                    open_older_15m += 1
+
+        updated, errs = ps.refresh_open_trades()
+        elapsed = round(time.time() - t0, 2)
+        print(f"Step A Refresh: {updated}/{open_total} open trades checked/updated (older_than_15m={open_older_15m}) in {elapsed}s.")
+        for e in errs:
+            print(f"Refresh note: {e}")
+
+        if open_older_15m > 0 and updated == 0:
+            reason = f"Open trades >15m exist ({open_older_15m}) but 0 were updated"
+            _save_state({"refresh_ok": False, "refresh_reason": reason, "refresh_sec": elapsed})
+            print(f"ERROR: {reason}")
+            return 1
+
+        _save_state({"refresh_ok": True, "refresh_reason": "OK", "refresh_sec": elapsed})
+        return 0
+    except Exception as exc:
+        traceback.print_exc()
+        _save_state({"refresh_ok": False, "refresh_reason": f"Exception: {exc}"})
+        return 1
+def step_scan():
+    t0 = time.time()
+    ok, status = ps.get_storage_status()
+    if not ok:
+        _save_state({"scan_ok": False, "scan_reason": "Storage is not Google Sheets"})
+        print("ERROR: Storage is not Google Sheets.")
+        return 1
+
+    # Idempotency guard: skip if a cron scan already ran in the last 40 minutes
+    last_age_h = ps.get_last_cron_scan_age_hours(force_refresh=True)
+    if last_age_h is not None and (last_age_h * 60.0) < 40.0:
+        mins_ago = round(last_age_h * 60.0, 1)
+        elapsed = round(time.time() - t0, 2)
+        print(f"Step B Scan: SKIPPED (idempotent — last cron scan ran {mins_ago}m ago < 40m threshold).")
+        _save_state({"scan_ok": True, "scan_reason": f"Skipped ({mins_ago}m ago)", "scan_sec": elapsed})
+        return 0
+
+    try:
+        raw_watchlist = load_watchlist_without_streamlit()
+        coins = [c.strip().upper() for c in raw_watchlist.split(",") if c.strip()]
+        scan_out = run_watchlist_scan(
+            coins_list=coins,
+            exchange="Binance",
+            total_fee=0.002,
+            t1_net=0.014,
+            t2_net=0.02,
+            capital=100.0,
+            override_used=False,
+            scan_source="cron",
+            max_workers=10,
+        )
+
+        live_cnt = len(scan_out["live_results"])
+        failed_cnt = len(scan_out["failed_list"])
+        attempted_cnt = live_cnt + failed_cnt
+        fail_rate = (failed_cnt / attempted_cnt * 100.0) if attempted_cnt > 0 else 100.0
+        act_cnt = len(scan_out["actionable_list"])
+        log_cnt = scan_out["logged_count"]
+        skipped_cnt = scan_out.get("skipped_invalid", 0)
+        btc_t = scan_out["btc_tier"]
+        sid = scan_out["scan_id"]
+
+        print(
+            f"Step B Scan: scan_id={sid} | scan_source=cron | BTC_Tier={btc_t} | "
+            f"Live={live_cnt} | Failed={failed_cnt} ({fail_rate:.1f}%) | "
+            f"Actionable={act_cnt} | NewRowsLogged={log_cnt} | SkippedInvalidRows={skipped_cnt} | ScanTime={scan_out['elapsed']}s"
+        )
+
+        if skipped_cnt > 0:
+            reason = f"{skipped_cnt} invalid trade rows were skipped"
+            _save_state({"scan_ok": False, "scan_reason": reason})
+            print(f"ERROR: {reason}")
+            return 1
+
+        if live_cnt == 0 or fail_rate > 20.0:
+            reason = f"Feed failure rate too high ({fail_rate:.1f}% failed, live={live_cnt})"
+            _save_state({"scan_ok": False, "scan_reason": reason})
+            print(f"ERROR: {reason}")
+            return 1
+
+        # Isolated try/except for latest_feed and category_stats tabs
+        feed_tabs_ok = True
+        feed_tabs_err = ""
+        try:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            ranked_all, funnel = build_ranked_candidates(
+                live_results=scan_out["live_results"],
+                btc_1h_df=scan_out["btc_1h_df"],
+                btc_tier=btc_t,
+                exchange="Binance",
+                watchlist_coins=coins,
+                t1_net=0.014,
+                t2_net=0.02,
+                fee_pct=0.2,
+                scan_id=sid,
+                scan_time_iso=now_iso,
+            )
+            top_feed_rows = [
+                {
+                    "category": r["feed_category"],
+                    "coin": r["symbol"],
+                    "exchange": "Binance",
+                    "scan_id": sid,
+                    "scan_time": now_iso,
+                    "entry": r["entry"],
+                    "sl": r["sl"],
+                    "t1": r["t1"],
+                    "t2": r["t2"],
+                    "btc_tier": btc_t,
+                    "rank": r["feed_rank"],
+                    "flags": r["flags"],
+                }
+                for r in ranked_all
+                if r.get("feed_bucket") == "feed"
+            ]
+            ps.write_latest_feed_tab(top_feed_rows)
+            ps.update_latest_scan_feed_count(sid, len(top_feed_rows))
+
+            all_trades_df = ps.load(force_refresh=True)
+            stats_rows = compute_category_stats(all_trades_df, updated_at_iso=now_iso)
+            ps.write_category_stats_tab(stats_rows)
+
+            m_f = funnel["MOM"]
+            w_f = funnel["WATCH"]
+            r_f = funnel["RS"]
+            t_f = funnel["TOP"]
+            print(
+                f"Feed Funnel -> MOM: eligible={m_f['eligible']} passed={m_f['passed']} written={m_f['written']} | "
+                f"WATCH: eligible={w_f['eligible']} passed={w_f['passed']} written={w_f['written']} | "
+                f"RS: eligible={r_f['eligible']} passed={r_f['passed']} written={r_f['written']} | "
+                f"TOP: eligible={t_f['eligible']} passed={t_f['passed']} written={t_f['written']}"
+            )
+            print(f"Top filter blocker: {funnel['top_blocker']}")
+            empty_c, total_c = ps.get_recent_empty_feed_stats(last_n=24)
+            pct_empty = (empty_c / total_c * 100.0) if total_c > 0 else 0.0
+            print(
+                f"Step B Feed Tabs: latest_feed_rows={len(top_feed_rows)} | category_stats_rows={len(stats_rows)} | "
+                f"Empty feed share (last {total_c} tracked cron runs): {empty_c}/{total_c} ({pct_empty:.1f}%)"
+            )
+        except Exception as fe:
+            feed_tabs_ok = False
+            feed_tabs_err = str(fe)
+            print("ERROR in Feed Tabs step (full traceback below):")
+            traceback.print_exc()
+
+        elapsed = round(time.time() - t0, 2)
+        if not feed_tabs_ok:
+            _save_state({"scan_ok": False, "scan_reason": f"Feed tabs error: {feed_tabs_err}", "scan_sec": elapsed})
+            return 1
+
+        _save_state({"scan_ok": True, "scan_reason": "OK", "scan_sec": elapsed})
+        return 0
+    except Exception as exc:
+        traceback.print_exc()
+        _save_state({"scan_ok": False, "scan_reason": f"Scan exception: {exc}"})
+        return 1
+
+def step_summary():
+    st = _load_state()
+    ref_ok = bool(st.get("refresh_ok", False))
+    scn_ok = bool(st.get("scan_ok", False))
+    tot_sec = round(float(st.get("refresh_sec", 0.0)) + float(st.get("scan_sec", 0.0)), 2)
+    billed_mins = max(1, math.ceil(tot_sec / 60.0))
+
+    print("========== CRON FINAL SUMMARY ==========")
+    print(f"Step A (Refresh Open Trades): {'PASS' if ref_ok else 'FAIL'} ({st.get('refresh_reason', 'did not run')})")
+    print(f"Step B (Headless Scan & Feed): {'PASS' if scn_ok else 'FAIL'} ({st.get('scan_reason', 'did not run')})")
+    print(f"TOTAL SCRIPT RUNTIME: {tot_sec}s (est. script billed minutes: {billed_mins})")
+
+    if tot_sec > 120.0:
+        print(f"ERROR: Runtime {tot_sec}s exceeded 120s (2-minute) limit.")
+        return 1
+    if not ref_ok or not scn_ok:
+        print("ERROR: One or more independent steps failed. Marking workflow run RED.")
+        return 1
+    print("SUCCESS: All cron steps passed.")
+    return 0
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--step", required=True, choices=["refresh", "scan", "summary"])
+    args = parser.parse_args()
+    if args.step == "refresh":
+        sys.exit(step_refresh())
+    elif args.step == "scan":
+        sys.exit(step_scan())
+    else:
+        sys.exit(step_summary())
