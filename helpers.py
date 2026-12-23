@@ -1,14 +1,22 @@
 MIN_SL_PCT = 0.80
 MAX_SL_PCT = 1.50
 
-def fmt_price(p: float) -> str:
-    if p >= 1:
-        return f"${p:,.4f}"
-    if p >= 0.01:
-        return f"${p:.5f}"
-    if p >= 0.0001:
-        return f"${p:.6f}"
-    return f"${p:.8f}"
+def fmt_price(p) -> str:
+    try:
+        if p is None or str(p).strip() in ("", "None", "nan", "NaN"):
+            return "—"
+        val = float(p)
+        if val <= 0:
+            return "—"
+    except Exception:
+        return "—"
+    if val >= 1:
+        return f"${val:,.4f}"
+    if val >= 0.01:
+        return f"${val:.5f}"
+    if val >= 0.0001:
+        return f"${val:.6f}"
+    return f"${val:.8f}"
 
 def safe_sl(entry: float, raw_sl: float) -> tuple:
     sl_pct = (entry - raw_sl) / entry * 100
@@ -20,6 +28,7 @@ def rr_ok(entry: float, sl: float, t1: float, fee_pct: float = 0.0) -> bool:
     net_risk = ((entry - sl) / entry * 100) + fee_pct
     net_reward = ((t1 - entry) / entry * 100) - fee_pct
     return net_risk > 0 and net_reward >= net_risk
+
 def calc_position_size(
     account_balance,
     risk_pct,
@@ -91,4 +100,3 @@ def calc_position_size(
         "too_small": False,
         "note": " · ".join(note_parts),
     }
-
