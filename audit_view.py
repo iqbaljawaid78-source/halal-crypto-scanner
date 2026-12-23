@@ -142,9 +142,9 @@ def render_audit(closed_df):
         st.warning(f"منتخب کردہ ورژن (`{ver_choice}`) اور دورانیے ({tf_choice}) میں کوئی بند ٹریڈ نہیں ملی۔")
         return
 
-    strategy_df = df[~df["source"].astype(str).isin(["shadow", "CTRL"])].copy()
+    strategy_df = df[~df["source"].astype(str).isin(["shadow", "CTRL", "feed", "feed_rest"])].copy()
 
-    st.markdown(f"##### 🏆 مجموعی خلاصہ — `{ver_choice}` (Excluding Shadow & CTRL)")
+    st.markdown(f"##### 🏆 مجموعی خلاصہ — `{ver_choice}` (Excluding Shadow, CTRL & Feed Cohorts)")
     overall = _calc_group_stats(strategy_df)
     if overall:
         c1, c2, c3, c4, c5, c6 = st.columns(6)
@@ -155,7 +155,7 @@ def render_audit(closed_df):
         c5.metric("Net Profit / Loss", overall["Net PnL ($)"], f"Avg {overall['Avg PnL %']}")
         c6.metric("Avg Duration", overall["Avg Hours"])
     else:
-        st.info("اس دورانیے میں ابھی صرف Shadow / CTRL ٹریڈز بند ہوئی ہیں۔")
+        st.info("اس دورانیے میں ابھی صرف Shadow / CTRL / Feed ٹریڈز بند ہوئی ہیں۔")
 
     if not strategy_df.empty:
         st.markdown("##### 📊 مجموعی نتائج اور کوائنز کا چارٹ (TP / SL / EXPIRED)")
@@ -193,14 +193,17 @@ def render_audit(closed_df):
 
         with st.expander(f"🪙 کوائنز کے لحاظ سے مکمل جدول ({len(coin_df)} Coins)"):
             st.dataframe(coin_df, use_container_width=True, hide_index=True)
+
     st.markdown("##### 📂 کیٹیگری اور کنٹرول موازنہ (Category & Control Audit)")
 
     src_col = df["source"].astype(str)
 
     categories = [
-        ("🟢 Bullish Market Setups (Excl. Shadow/CTRL)", strategy_df[strategy_df["btc_state"].astype(str).str.upper() == "BULLISH"]),
-        ("🔴 Bearish Market Setups (Excl. Shadow/CTRL)", strategy_df[strategy_df["btc_state"].astype(str).str.upper() == "BEARISH"]),
+        ("🟢 Bullish Market Setups (Excl. Shadow/CTRL/Feed)", strategy_df[strategy_df["btc_state"].astype(str).str.upper() == "BULLISH"]),
+        ("🔴 Bearish Market Setups (Excl. Shadow/CTRL/Feed)", strategy_df[strategy_df["btc_state"].astype(str).str.upper() == "BEARISH"]),
         ("📌 Actionable Scanner (Auto/Main)", df[src_col.isin(["auto", "main", "legacy"])]),
+        ("🎯 Feed Top-N (Ranks 1–3)", df[src_col == "feed"]),
+        ("📋 Feed Rest (Ranks 4–6)", df[src_col == "feed_rest"]),
         ("👥 Shadow (Score >= 2, Rejected)", df[src_col == "shadow"]),
         ("🎲 CTRL (10 Random Baseline)", df[src_col == "CTRL"]),
         ("⚡ Momentum MOM (1.0% / SL 1.5%)", df[src_col.isin(["MOM", "momentum"])]),
@@ -221,6 +224,40 @@ def render_audit(closed_df):
     if cat_rows:
         st.dataframe(pd.DataFrame(cat_rows), use_container_width=True, hide_index=True)
 
+    st.markdown("##### 🎯 Feed Top-N vs Rest vs CTRL")
+    st.caption("package comparison (selection + exit rules), not selection skill")
+    feed_comp_groups = [
+        ("🎯 Feed Top-N (source='feed', Ranks 1–3)", df[src_col == "feed"]),
+        ("📋 Feed Rest (source='feed_rest', Ranks 4–6)", df[src_col == "feed_rest"]),
+        ("🎲 CTRL (10 Random Baseline)", df[src_col == "CTRL"]),
+    ]
+    flags_col = df["flags"].astype(str)
+    for cat_key, cat_title in [
+        ("momentum", "Momentum"),
+        ("watchlist", "Watchlist"),
+        ("rs", "RS"),
+        ("top_movers", "Top Movers"),
+    ]:
+        feed_comp_groups.append(
+            (f"  ↳ Feed Top-N: {cat_title}", df[(src_col == "feed") & (flags_col.str.contains(f"feed_cat_{cat_key}", na=False))])
+        )
+        feed_comp_groups.append(
+            (f"  ↳ Feed Rest: {cat_title}", df[(src_col == "feed_rest") & (flags_col.str.contains(f"feed_cat_{cat_key}", na=False))])
+        )
+
+    fc_rows = []
+    for fc_label, fc_sub in feed_comp_groups:
+        st_f = _calc_group_stats(fc_sub)
+        if st_f:
+            r_item = {"Cohort": fc_label}
+            r_item.update(st_f)
+            fc_rows.append(r_item)
+
+    if fc_rows:
+        st.dataframe(pd.DataFrame(fc_rows), use_container_width=True, hide_index=True)
+    else:
+        st.caption("ابھی تک Feed Top-N / Rest کی بند ٹریڈز دستیاب نہیں۔")
+
     st.markdown("##### 🛡️ BTC Tier تقسیم (Actionable vs Shadow vs CTRL — with R-Multiples)")
     tier_col = df["btc_tier"].astype(str).str.upper().replace("", "UNKNOWN")
     tier_labels = [
@@ -231,7 +268,8 @@ def render_audit(closed_df):
         ("⚪ UNKNOWN (Legacy)", "UNKNOWN"),
     ]
     group_defs = [
-        ("Actionable", ~src_col.isin(["shadow", "CTRL"])),
+        ("Actionable", ~src_col.isin(["shadow", "CTRL", "feed", "feed_rest"])),
+        ("Feed Top-N", src_col == "feed"),
         ("Shadow", src_col == "shadow"),
         ("CTRL", src_col == "CTRL"),
     ]
@@ -254,12 +292,14 @@ def render_audit(closed_df):
         wc1, wc2 = st.columns([2, 2])
         whatif_grp = wc1.selectbox(
             "Select Cohort:",
-            ["Actionable (Excl. Shadow/CTRL)", "Shadow Only", "CTRL Only"],
+            ["Actionable (Excl. Shadow/CTRL/Feed)", "Feed Top-N Only", "Shadow Only", "CTRL Only"],
             key="audit_whatif_cohort"
         )
         whatif_risk = wc2.slider("Risk per Trade (% of Equity):", 0.1, 2.0, 0.5, 0.1, key="audit_whatif_risk")
 
-        if whatif_grp == "Shadow Only":
+        if whatif_grp == "Feed Top-N Only":
+            w_df = df[src_col == "feed"].copy()
+        elif whatif_grp == "Shadow Only":
             w_df = df[src_col == "shadow"].copy()
         elif whatif_grp == "CTRL Only":
             w_df = df[src_col == "CTRL"].copy()
@@ -326,3 +366,4 @@ def render_audit(closed_df):
             "hit_h": lambda x: f"{x:.2f}h" if pd.notnull(x) else "—",
         })
         st.dataframe(sty, use_container_width=True, hide_index=True)
+
