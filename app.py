@@ -3,6 +3,7 @@ import requests
 import pandas as pd
 import time
 import hmac
+from datetime import datetime, timezone
 from engine import evaluate_btc_guard, analyze_coin
 from ui_layout import HALAL_COINS_LIST, apply_theme, render_ticker, render_kpis
 from helpers import fmt_price, calc_position_size
@@ -53,6 +54,27 @@ def _verify_credentials(u_in, p_in):
     u_ok = hmac.compare_digest(str(u_in).encode("utf-8"), expected_u.encode("utf-8"))
     p_ok = hmac.compare_digest(str(p_in).encode("utf-8"), expected_p.encode("utf-8"))
     return bool(u_ok and p_ok)
+
+def _safe_cron_age_hours():
+    fn = getattr(ps, "get_last_cron_scan_age_hours", None)
+    if callable(fn):
+        return fn()
+    try:
+        sdf = ps.load_scans()
+        if sdf is not None and not sdf.empty and "time" in sdf.columns:
+            cron_df = sdf[sdf["scan_source"].astype(str).str.strip().str.lower() == "cron"] if "scan_source" in sdf.columns else sdf
+            now_dt = datetime.now(timezone.utc)
+            for t_str in reversed(cron_df["time"].tolist()):
+                try:
+                    dt = datetime.fromisoformat(str(t_str).strip())
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    return max(0.0, (now_dt - dt).total_seconds() / 3600.0)
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    return None
 
 if not st.session_state.authenticated:
     c1, c2, c3 = st.columns([1, 1.1, 1])
@@ -134,7 +156,7 @@ with st.sidebar:
         st.success(f"🟢 {_storage_label}")
     else:
         st.warning(f"🟡 {_storage_label}")
-    _cron_age_h = ps.get_last_cron_scan_age_hours()
+    _cron_age_h = _safe_cron_age_hours()
     if _cron_age_h is None:
         st.error("🔴 last cron scan: no cron scan recorded yet")
     elif _cron_age_h > 2.0:
