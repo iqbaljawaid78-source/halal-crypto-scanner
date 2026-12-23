@@ -24,12 +24,12 @@ def apply_theme():
         <style>
         @import url('https://googleapis.com');
 
-        /* Faiz Lahori / Jameel Noori / Noto Nastaliq Urdu + automatic RTL per paragraph */
+        /* Faiz Lahori Nastaliq (local) -> Noto Nastaliq Urdu (web) + automatic RTL per paragraph */
         p, li, label, .stMarkdown, [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p, [data-testid="stAlert"] {
             font-family: 'Faiz Lahori Nastaliq', 'Jameel Noori Nastaliq', 'Noto Nastaliq Urdu', -apple-system, BlinkMacSystemFont, sans-serif !important;
             unicode-bidi: plaintext !important;
             text-align: start !important;
-            line-height: 2.05 !important;
+            line-height: 2.15 !important;
         }
 
         /* Bold, prominent Nastaliq styling for Urdu warning & disclaimer alerts */
@@ -39,7 +39,7 @@ def apply_theme():
             text-align: start !important;
             font-size: 1.15rem !important;
             font-weight: 700 !important;
-            line-height: 2.25 !important;
+            line-height: 2.35 !important;
         }
 
         /* Keep numbers, metrics, tables, and code blocks crisp LTR */
