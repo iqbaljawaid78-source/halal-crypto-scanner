@@ -1,3 +1,26 @@
+## Round 7 — Mobile Filtered Candidates Feed ("آج کے امیدوار (فلٹر کے مطابق)") & Cron Hardening
+
+### 1. Decoupled Cron Script, Dual Schedule & Heartbeat (`.github/scripts/run_cron.py`, `.github/workflows/refresh_trades.yml`, `paper_store.py`, `app.py`)
+* **Files Changed:** `.github/scripts/run_cron.py`, `.github/workflows/refresh_trades.yml`, `paper_store.py`, `app.py`
+* **Exact Changes:**
+  * Extracted inline YAML script into `.github/scripts/run_cron.py` with `python -m py_compile` and `test_feed_step1.py` offline synthetic validation as the first workflow step.
+  * Split cron into three independent steps (`--step refresh`, `--step scan`, `--step summary`) with `if: always()` so scans and `scans`-tab logging always execute even if trade refresh encounters issues, while still failing red at the final gatekeeper step on any real error or `>120s` runtime.
+  * Updated schedule to `"17,47 * * * *"` with a 40-minute idempotency guard (`get_last_cron_scan_age_hours()`) to prevent dropped hours while staying well below the 1,500 billed minutes/month budget.
+  * Added Pro sidebar heartbeat (`last cron scan: X hours ago`, red alert when `> 2.0h`).
+
+### 2. Ranked Candidates Engine & Precomputed `category_stats` (`feed_builder.py`, `scan_runner.py`, `paper_store.py`)
+* **Files Changed:** `feed_builder.py`, `scan_runner.py`, `paper_store.py`
+* **Exact Rules:**
+  * `FEED_RANK_CONFIG["DATA_REORDER_ENABLED"] = False` (no automated reordering code active in v1; order is rule-based per `btc_tier` with `vol_ratio_1h` tie-breaks and zero cross-category `pts` comparison).
+  * `category_stats` is computed **strictly from closed `source="feed"` rows** (grouped by `feed_cat_<name>`) matched against `source="CTRL"` in the **same 6-hour UTC block** (`00-05`, `06-11`, `12-17`, `18-23` UTC) and **same tier group** (`BULLISH`, `TIER1_MILD`, `TIER2_SEVERE`), using two-sided 95% Student's `t` critical values for `N - 1` degrees of freedom (`MIN_SAMPLE_N = 30` distinct 6h blocks). Empty cells display `"evidence insufficient"`.
+  * Logged top ranks `1–3` per category as `source="feed"` and ranks `4–6` as `source="feed_rest"` (with `flags="feed_cat_<name>;feed_rank_<n>"` and independent 4h `(coin, source)` cooldowns); reduced `shadow` cap to `10` per scan. Measured rows/hour will be recorded here after two weeks of live operation.
+
+### 3. Mobile Filtered Feed & Audit Cohort Comparison (`mobile_view.py`, `audit_view.py`)
+* **Files Changed:** `mobile_view.py`, `audit_view.py`
+* **Exact Changes:**
+  * Added `"🎯 آج کے امیدوار (فلٹر کے مطابق)"` at the top of `mobile_view.py` labelled `"order is by filter, not proven"`, reading only cached `latest_feed` and `category_stats` tabs, checking live spot prices only for displayed top coins (`>0.3%` drift hides entry as `"setup changed"`), marking scans `>90m` old as `"stale"`, enforcing Tier 2 dual-confirmation and Tier 3 full lock, and preserving all Mobile safety rules.
+  * Added `"🎯 Feed Top-N vs Rest vs CTRL"` table in `audit_view.py` with caption `"package comparison (selection + exit rules), not selection skill"`.
+
 ## Round 6 Review Fixes — Exact `scan_id` Repair, Row-Skip Hard-Fail, Position Sizing Clarification & Sheet Growth Metrics
 * **Files Changed:** `paper_store.py`, `scan_runner.py`, `paper_ui.py`, `helpers.py`, `app.py`, `audit_view.py`, `.github/workflows/refresh_trades.yml`, `CHANGELOG.md`
 * **Exact Changes:**
