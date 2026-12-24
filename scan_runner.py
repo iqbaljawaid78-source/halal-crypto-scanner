@@ -57,7 +57,7 @@ def _log_scan_batches(
     if scan_source == "cron":
         shadow_candidates = [r for r in live_results if int(r.get("score", 0)) >= 2 and not r.get("actionable")]
         shadow_candidates.sort(key=lambda x: (int(x.get("score", 0)), float(x.get("pct", 0))), reverse=True)
-        for sh in shadow_candidates[:10]:
+        for sh in shadow_candidates[:8]:
             sh["btc_tier"] = btc_tier
             batch_items.append((sh, "shadow"))
 
@@ -81,14 +81,14 @@ def _log_scan_batches(
         )
         for fr in ranked_all:
             bucket = fr.get("feed_bucket", "feed")
-            src_label = "feed" if bucket == "feed" else "feed_rest"
-            batch_items.append((fr, src_label))
+            if bucket in ("feed", "feed_old"):
+                batch_items.append((fr, bucket))
 
     batch_stats = {
         "logged_total": 0,
         "skipped_invalid": 0,
         "skipped_cooldown": 0,
-        "by_source": {"actionable": 0, "shadow": 0, "CTRL": 0, "feed": 0, "feed_rest": 0},
+        "by_source": {"actionable": 0, "shadow": 0, "CTRL": 0, "feed": 0, "feed_old": 0, "feed_rest": 0},
     }
     if batch_items:
         batch_stats = ps.add_trades_batch_detailed(
