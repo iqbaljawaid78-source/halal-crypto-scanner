@@ -89,7 +89,6 @@ def step_refresh():
         traceback.print_exc()
         _save_state({"refresh_ok": False, "refresh_reason": f"Exception: {exc}"})
         return 1
-
 def step_scan():
     t0 = time.time()
     ok, status = ps.get_storage_status()
@@ -98,7 +97,6 @@ def step_scan():
         print("ERROR: Storage is not Google Sheets.")
         return 1
 
-    # Idempotency guard: skip if a cron scan already ran in the last 40 minutes
     last_age_h = ps.get_last_cron_scan_age_hours(force_refresh=True)
     if last_age_h is not None and (last_age_h * 60.0) < 40.0:
         mins_ago = round(last_age_h * 60.0, 1)
@@ -144,7 +142,7 @@ def step_scan():
         print(
             f"NewRowsLogged Breakdown -> actionable={by_src.get('actionable', 0)} | "
             f"shadow={by_src.get('shadow', 0)} | CTRL={by_src.get('CTRL', 0)} | "
-            f"feed={by_src.get('feed', 0)} | feed_rest={by_src.get('feed_rest', 0)} | "
+            f"feed={by_src.get('feed', 0)} | feed_old={by_src.get('feed_old', 0)} | "
             f"skipped_cooldown={skip_cd}"
         )
 
@@ -160,7 +158,6 @@ def step_scan():
             print(f"ERROR: {reason}")
             return 1
 
-        # Isolated try/except for latest_feed and category_stats tabs
         feed_tabs_ok = True
         feed_tabs_err = ""
         try:
@@ -184,7 +181,7 @@ def step_scan():
                 for r in ranked_all
                 if r.get("feed_bucket") == "feed"
             ]
-            rest_feed_cnt = sum(1 for r in ranked_all if r.get("feed_bucket") == "feed_rest")
+            old_feed_cnt = sum(1 for r in ranked_all if r.get("feed_bucket") == "feed_old")
             ps.write_latest_feed_tab(top_feed_rows)
 
             all_trades_df = ps.load(force_refresh=True)
@@ -205,7 +202,7 @@ def step_scan():
             empty_c, total_c = ps.get_recent_empty_feed_stats(last_n=24)
             pct_empty = (empty_c / total_c * 100.0) if total_c > 0 else 0.0
             print(
-                f"Step B Feed Tabs: latest_feed_rows={len(top_feed_rows)} | feed_rest_candidates={rest_feed_cnt} | "
+                f"Step B Feed Tabs: latest_feed_rows={len(top_feed_rows)} | feed_old_candidates={old_feed_cnt} | "
                 f"category_stats_rows={len(stats_rows)} | "
                 f"Empty feed share (last {total_c} tracked cron runs): {empty_c}/{total_c} ({pct_empty:.1f}%)"
             )
