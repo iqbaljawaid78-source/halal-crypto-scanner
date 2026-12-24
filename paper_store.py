@@ -29,7 +29,10 @@ COLS = [
     "opened_at", "entry", "sl", "t1", "t2", "exit_target", "est_hours", "est_hours_alt",
     "score_n", "score_pts", "tier", "btc_state", "btc_tier", "override",
     "vol_ratio", "vol_ratio_1h", "vol_pct_1h",
-    "passed_filters", "filter_reason", "flags", "rsi_15m", "adx_1h", "atr1h_pct",
+    "passed_filters", "filter_reason", "flags",
+    "rsi_15m", "rsi_15m_slope3", "rsi_1h", "ema20_dist_15m_pct",
+    "chg_24h_pct", "hi24_dist_pct", "candles_since_rsi65_cross",
+    "adx_1h", "atr1h_pct",
     "candles_used", "last_candle_time",
     "capital", "fee_pct", "status", "closed_at", "exit_price", "hit_hours",
     "pnl_pct", "pnl_usdt", "runup_pct", "drawdown_pct", "time_verdict",
@@ -123,7 +126,6 @@ def get_storage_status():
     if url and info:
         return True, "Storage: Google Sheets"
     return False, "Storage: temporary local file (data is lost on restart)"
-
 def _gsheet_retry(fn, retries=3):
     for attempt in range(retries + 1):
         try:
@@ -204,6 +206,7 @@ def _ensure_headers(ws, expected_cols=COLS):
         _gsheet_retry(lambda: ws.update(range_name=f"A1:{_col_letter(len(new_headers))}1", values=[new_headers], value_input_option="RAW"))
         headers = new_headers
     return headers, vals[1:]
+
 def _load_local():
     if os.path.exists(FILE):
         try:
@@ -249,7 +252,6 @@ def load(force_refresh=False):
     _READ_CACHE["ts"] = now_s
     _READ_CACHE["df"] = norm
     return norm.copy()
-
 def load_scans():
     is_gs, _ = get_storage_status()
     if is_gs:
@@ -589,7 +591,6 @@ def repair_unknown_btc_tiers():
         _save_local(df)
 
     return len(updated_by_id), f"Repaired {len(updated_by_id)} rows via exact scan_id ({unmatched} rows kept as UNKNOWN)."
-
 def _build_trade_row(sig, source, capital, fee_pct, override_used, scan_id, now_dt, row_id):
     raw_tier = str(sig.get("btc_tier", "")).strip().upper()
     if raw_tier not in VALID_BTC_TIERS:
@@ -621,6 +622,12 @@ def _build_trade_row(sig, source, capital, fee_pct, override_used, scan_id, now_
         "filter_reason": str(sig.get("filter_reason", "")),
         "flags": str(sig.get("flags", "")),
         "rsi_15m": str(sig.get("rsi_15m", "")),
+        "rsi_15m_slope3": str(sig.get("rsi_15m_slope3", "")),
+        "rsi_1h": str(sig.get("rsi_1h", "")),
+        "ema20_dist_15m_pct": str(sig.get("ema20_dist_15m_pct", "")),
+        "chg_24h_pct": str(sig.get("chg_24h_pct", "")),
+        "hi24_dist_pct": str(sig.get("hi24_dist_pct", "")),
+        "candles_since_rsi65_cross": str(sig.get("candles_since_rsi65_cross", "")),
         "adx_1h": str(sig.get("adx_1h", "")),
         "atr1h_pct": str(sig.get("atr1h_pct", "")),
         "candles_used": "0", "last_candle_time": "",
@@ -659,7 +666,7 @@ def add_trades_batch_detailed(items, capital, fee_pct, override_used=False, scan
         "logged_total": 0,
         "skipped_invalid": 0,
         "skipped_cooldown": 0,
-        "by_source": {"actionable": 0, "shadow": 0, "CTRL": 0, "feed": 0, "feed_rest": 0},
+        "by_source": {"actionable": 0, "shadow": 0, "CTRL": 0, "feed": 0, "feed_old": 0, "feed_rest": 0},
     }
     if not items:
         return stats
@@ -723,6 +730,7 @@ def add_trades_batch_detailed(items, capital, fee_pct, override_used=False, scan
 def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
     st_res = add_trades_batch_detailed(items, capital, fee_pct, override_used=override_used, scan_id=scan_id)
     return st_res["logged_total"], st_res["skipped_invalid"]
+
 def refresh_open_trades(source_filter=None):
     is_gs, _ = get_storage_status()
     df = load(force_refresh=True)
