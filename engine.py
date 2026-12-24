@@ -161,7 +161,6 @@ def _calc_adx_atr(df, period=14):
     dx = (100.0 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan)).fillna(0.0)
     adx = dx.ewm(alpha=1.0 / period, adjust=False).mean()
     return adx.fillna(0.0), atr.fillna(0.0)
-
 def calc_indicators_closed(df):
     dfc = df.iloc[:-1].copy()
     close = dfc["close"]
@@ -177,6 +176,7 @@ def calc_indicators_closed(df):
         float(adx.iloc[-1]),
         float(atr.iloc[-1]),
     )
+
 def evaluate_btc_guard(exchange_name="Binance", previous_tier=None):
     df1 = get_klines("BTC", "1h", exchange_name, 100)
     df4 = get_klines("BTC", "4h", exchange_name, 100)
@@ -230,6 +230,36 @@ def evaluate_btc_guard(exchange_name="Binance", previous_tier=None):
     tier = "TIER1_MILD"
     status = f"TIER 1 MILD BEARISH ({pct_24h:+.2f}% 24h | 4h RSI {rsi4:.1f})"
     return False, tier, status, metrics, df1
+
+def _calc_freshness_metrics(dfc15, dfc1, live_price, e20_15, pct_24h):
+    rsi15_series = _calc_rsi(dfc15["close"], 14)
+    rsi_now = float(rsi15_series.iloc[-1])
+    rsi_prev3 = float(rsi15_series.iloc[-4]) if len(rsi15_series) >= 4 else rsi_now
+    rsi_slope3 = round((rsi_now - rsi_prev3) / 3.0, 2)
+
+    ema20_dist_pct = round(((live_price - e20_15) / e20_15) * 100.0, 2) if e20_15 > 0 else 0.0
+
+    last24_1h = dfc1.tail(24) if len(dfc1) >= 24 else dfc1
+    hi24 = float(last24_1h["high"].max()) if not last24_1h.empty else live_price
+    hi24_dist_pct = round(((hi24 - live_price) / hi24) * 100.0, 2) if hi24 > 0 else 0.0
+
+    candles_since_cross = 999
+    if rsi_now >= 65.0:
+        vals = rsi15_series.tolist()
+        for back in range(1, min(30, len(vals))):
+            if vals[-1 - back] < 65.0:
+                candles_since_cross = back - 1
+                break
+        else:
+            candles_since_cross = 30
+
+    return {
+        "rsi_15m_slope3": rsi_slope3,
+        "ema20_dist_15m_pct": ema20_dist_pct,
+        "chg_24h_pct": round(pct_24h, 2),
+        "hi24_dist_pct": hi24_dist_pct,
+        "candles_since_rsi65_cross": int(candles_since_cross),
+    }
 def analyze_coin(
     symbol,
     exchange_name="Binance",
@@ -272,6 +302,7 @@ def analyze_coin(
     vol_pct_1h = round(float((dfc1["volume"].iloc[-20:] <= vol_now_1h).mean() * 100.0), 1) if len(dfc1) >= 20 else 50.0
 
     pct_24h = ((float(dfc1["close"].iloc[-1]) / float(dfc1["close"].iloc[-25])) - 1.0) * 100.0 if len(dfc1) >= 25 else 0.0
+    fresh_m = _calc_freshness_metrics(dfc15, dfc1, live_price, e20_15, pct_24h)
 
     score = 0
     pts = 0
@@ -375,6 +406,11 @@ def analyze_coin(
         "vol_pct_1h": vol_pct_1h,
         "rsi_15m": round(rsi15, 1),
         "rsi_1h": round(rsi1, 1),
+        "rsi_15m_slope3": fresh_m["rsi_15m_slope3"],
+        "ema20_dist_15m_pct": fresh_m["ema20_dist_15m_pct"],
+        "chg_24h_pct": fresh_m["chg_24h_pct"],
+        "hi24_dist_pct": fresh_m["hi24_dist_pct"],
+        "candles_since_rsi65_cross": fresh_m["candles_since_rsi65_cross"],
         "adx_1h": round(adx1, 1),
         "atr1h_pct": round(atr1h_pct, 2),
         "good_rr": good_rr,
