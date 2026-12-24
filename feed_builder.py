@@ -12,6 +12,23 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 _fb_session = requests.Session()
 _fb_session.headers.update({"User-Agent": "Mozilla/5.0"})
 
+FRESH_V1_LABEL = "ترتیب: تازگی (تجرباتی)"
+
+FRESH_V1_CONFIG = {
+    "ATR1H_MIN": 1.2,
+    "RSI15_MAX": 68.0,
+    "EMA20_DIST_15M_MAX": 1.5,
+    "RSI15_SLOPE3_MIN": 0.0,
+    "MOM_CROSS_CANDLES_MAX": 3,
+    "WL_RSI15_IDEAL_LOW": 52.0,
+    "WL_RSI15_IDEAL_HIGH": 62.0,
+    "RS24_MIN": 1.0,
+    "RS24_MAX": 5.0,
+    "RS6_MIN": 0.5,
+    "TM_CHG24_MIN": 1.5,
+    "TM_CHG24_MAX": 8.0,
+}
+
 @cache_data(ttl=120)
 def _fetch_24h_tickers_headless(exchange_name):
     if exchange_name == "Binance":
@@ -138,7 +155,6 @@ def t_critical_95(df):
     upper_k = min(k for k in keys if k > df)
     frac = (df - lower_k) / float(upper_k - lower_k)
     return round(_T_CRIT_95[lower_k] + frac * (_T_CRIT_95[upper_k] - _T_CRIT_95[lower_k]), 4)
-
 def get_category_order(btc_tier):
     t = str(btc_tier or "").strip().upper()
     if t == "TIER3_CRASH":
@@ -182,6 +198,112 @@ def _prep_1h_frame(df1h):
     d = d[~d.index.duplicated(keep="last")].sort_index()
     return normalize_1h(d)
 
+def _passes_fresh_base(r):
+    cfg = FRESH_V1_CONFIG
+    if _fval(r.get("atr1h_pct"), 0.0) < cfg["ATR1H_MIN"]:
+        return False
+    if _fval(r.get("rsi_15m"), 99.0) > cfg["RSI15_MAX"]:
+        return False
+    if _fval(r.get("ema20_dist_15m_pct"), 99.0) > cfg["EMA20_DIST_15M_MAX"]:
+        return False
+    if _fval(r.get("rsi_15m_slope3"), -99.0) < cfg["RSI15_SLOPE3_MIN"]:
+        return False
+    return True
+
+def _rank_pools_fresh_v1(mom_pool, wl_pool, rs_pool, tm_pool):
+    cfg = FRESH_V1_CONFIG
+    f_mom = [
+        r for r in mom_pool
+        if _passes_fresh_base(r)
+        and int(_fval(r.get("candles_since_rsi65_cross"), 999)) <= cfg["MOM_CROSS_CANDLES_MAX"]
+    ]
+    f_mom.sort(key=lambda x: (
+        int(_fval(x.get("candles_since_rsi65_cross"), 999)),
+        _fval(x.get("ema20_dist_15m_pct"), 999.0),
+        -_fval(x.get("vol_ratio_1h"), 0.0),
+    ))
+
+    f_wl = [r for r in wl_pool if _passes_fresh_base(r)]
+    def _wl_rsi_rank(x):
+        r15 = _fval(x.get("rsi_15m"), 99.0)
+        in_band = (cfg["WL_RSI15_IDEAL_LOW"] <= r15 <= cfg["WL_RSI15_IDEAL_HIGH"])
+        return (0 if in_band else 1, r15 if in_band else abs(r15 - 57.0))
+    f_wl.sort(key=lambda x: (
+        _fval(x.get("ema20_dist_15m_pct"), 999.0),
+        _wl_rsi_rank(x),
+        -_fval(str(x.get("score_pts", "0")).replace("pts", "").strip(), 0.0),
+    ))
+
+    f_rs = [
+        r for r in rs_pool
+        if _passes_fresh_base(r)
+        and (cfg["RS24_MIN"] <= _fval(r.get("rs_excess_pct"), 0.0) <= cfg["RS24_MAX"])
+        and (_fval(r.get("rs_6h_pct"), 0.0) >= cfg["RS6_MIN"])
+    ]
+    f_rs.sort(key=lambda x: -_fval(x.get("rs_6h_pct"), 0.0))
+
+    f_tm = []
+    for r in tm_pool:
+        if not _passes_fresh_base(r):
+            continue
+        chg = _fval(r.get("chg_24h_pct", r.get("pct_24h")), 0.0)
+        if not (cfg["TM_CHG24_MIN"] <= chg <= cfg["TM_CHG24_MAX"]):
+            continue
+        fl = str(r.get("flags", "")).lower()
+        if any(bad in fl for bad in ("extended", "spike-fade")):
+            continue
+        f_tm.append(r)
+    f_tm.sort(key=lambda x: (
+        _fval(x.get("ema20_dist_15m_pct"), 999.0),
+        -_fval(x.get("vol_ratio_1h"), 0.0),
+    ))
+
+    return {
+        "momentum": f_mom,
+        "watchlist": f_wl,
+        "rs": f_rs,
+        "top_movers": f_tm,
+    }
+
+def _collect_order_rows(pools, cat_order, order_tag, bucket_top_name, bucket_rest_name, scan_id, scan_time_iso, tier_u):
+    out_rows = []
+    seen_by_sym = {}
+    written_by_cat = {c: 0 for c in cat_order}
+    for cat in cat_order:
+        items = pools.get(cat, [])[: FEED_RANK_CONFIG["LOG_REST_END"]]
+        for rank_idx, item in enumerate(items, start=1):
+            is_top = rank_idx <= FEED_RANK_CONFIG["LOG_TOP_PER_CAT"]
+            feed_flag = f"feed_cat_{cat};feed_rank_{rank_idx}"
+            sym_u = str(item.get("symbol", "")).strip().upper()
+            if sym_u in seen_by_sym:
+                existing_row = seen_by_sym[sym_u]
+                prev_flags = str(existing_row.get("flags", "")).strip()
+                existing_row["flags"] = f"{prev_flags};{feed_flag}" if prev_flags else feed_flag
+                if is_top and existing_row.get("feed_bucket") != bucket_top_name:
+                    existing_row["feed_bucket"] = bucket_top_name
+                    written_by_cat[cat] += 1
+                continue
+
+            if is_top:
+                written_by_cat[cat] += 1
+            base_flags = str(item.get("flags", "")).strip()
+            order_flag = f"order={order_tag}"
+            parts = [p for p in (base_flags, order_flag, feed_flag) if p]
+            row_copy = dict(item)
+            for p_col in ("entry", "sl", "t1", "t2", "tp1", "tp2", "price"):
+                if p_col in row_copy and row_copy[p_col] not in ("", None):
+                    row_copy[p_col] = round_sig_price(row_copy[p_col], sig=6)
+            row_copy["feed_category"] = cat
+            row_copy["feed_rank"] = rank_idx
+            row_copy["feed_bucket"] = bucket_top_name if is_top else bucket_rest_name
+            row_copy["order_mode"] = order_tag
+            row_copy["flags"] = ";".join(parts)
+            row_copy["scan_id"] = scan_id
+            row_copy["scan_time"] = scan_time_iso
+            row_copy["btc_tier"] = tier_u
+            out_rows.append(row_copy)
+            seen_by_sym[sym_u] = row_copy
+    return out_rows, written_by_cat
 def build_ranked_candidates(
     live_results,
     btc_1h_df,
@@ -325,57 +447,31 @@ def build_ranked_candidates(
         reverse=True,
     )
 
-    pools = {
+    old_pools = {
         "momentum": mom_pool,
         "watchlist": wl_pool,
         "rs": rs_pool,
         "top_movers": tm_pool,
     }
+    fresh_pools = _rank_pools_fresh_v1(mom_pool, wl_pool, rs_pool, tm_pool)
     cat_to_key = {"momentum": "MOM", "watchlist": "WATCH", "rs": "RS", "top_movers": "TOP"}
-
     cat_order = get_category_order(tier_u)
-    out_rows = []
-    seen_by_sym = {}
-    for cat in cat_order:
-        items = pools.get(cat, [])[: FEED_RANK_CONFIG["LOG_REST_END"]]
-        written_cnt = 0
-        for rank_idx, item in enumerate(items, start=1):
-            is_top = rank_idx <= FEED_RANK_CONFIG["LOG_TOP_PER_CAT"]
-            feed_flag = f"feed_cat_{cat};feed_rank_{rank_idx}"
-            sym_u = str(item.get("symbol", "")).strip().upper()
-            if sym_u in seen_by_sym:
-                existing_row = seen_by_sym[sym_u]
-                prev_flags = str(existing_row.get("flags", "")).strip()
-                existing_row["flags"] = f"{prev_flags};{feed_flag}" if prev_flags else feed_flag
-                if is_top and existing_row.get("feed_bucket") != "feed":
-                    existing_row["feed_bucket"] = "feed"
-                    written_cnt += 1
-                continue
 
-            if is_top:
-                written_cnt += 1
-            base_flags = str(item.get("flags", "")).strip()
-            comb_flags = f"{base_flags};{feed_flag}" if base_flags else feed_flag
-            row_copy = dict(item)
-            for p_col in ("entry", "sl", "t1", "t2", "tp1", "tp2", "price"):
-                if p_col in row_copy and row_copy[p_col] not in ("", None):
-                    row_copy[p_col] = round_sig_price(row_copy[p_col], sig=6)
-            row_copy["feed_category"] = cat
-            row_copy["feed_rank"] = rank_idx
-            row_copy["feed_bucket"] = "feed" if is_top else "feed_rest"
-            row_copy["flags"] = comb_flags
-            row_copy["scan_id"] = scan_id
-            row_copy["scan_time"] = scan_time_iso
-            row_copy["btc_tier"] = tier_u
-            out_rows.append(row_copy)
-            seen_by_sym[sym_u] = row_copy
-        funnel[cat_to_key[cat]]["written"] = written_cnt
+    fresh_rows, fresh_written = _collect_order_rows(
+        fresh_pools, cat_order, "fresh_v1", "feed", "feed_rest", scan_id, scan_time_iso, tier_u
+    )
+    old_rows, _ = _collect_order_rows(
+        old_pools, cat_order, "old", "feed_old", "feed_old_rest", scan_id, scan_time_iso, tier_u
+    )
+
+    for cat in cat_order:
+        funnel[cat_to_key[cat]]["written"] = fresh_written.get(cat, 0)
 
     if blockers:
         top_b_name, top_b_cnt = blockers.most_common(1)[0]
         funnel["top_blocker"] = f"{top_b_name} (removed {top_b_cnt} candidates)"
 
-    return out_rows, funnel
+    return fresh_rows + old_rows, funnel
 def _utc_6h_block(ts_str):
     try:
         dt = datetime.fromisoformat(str(ts_str).strip())
