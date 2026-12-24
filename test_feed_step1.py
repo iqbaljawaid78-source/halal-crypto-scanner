@@ -144,14 +144,14 @@ def run_all_tests():
         print("PASS Case 4: category_stats has exact 13 columns and empty rows show 'evidence insufficient' (not zeros).")
 
         # Case 5: RS wiring on cached 1h candles (rs24 in [+1%, +5%] and rs6 >= +0.5%)
-        btc_closes = np.linspace(50000.0, 49500.0, 70)
+        btc_closes = np.linspace(50000.0, 49200.0, 70)
         btc_1h = _make_1h_df(btc_closes)
-        strong_rs_closes = np.linspace(10.0, 10.35, 69)
+        strong_rs_closes = np.linspace(10.0, 10.65, 69)
         weak_rs_closes = np.linspace(10.0, 9.2, 69)
         rs_cands = [
             {
-                "symbol": "STRONG_RS", "exchange": "Binance", "entry": 10.35, "sl": 10.15,
-                "t1": 10.50, "t2": 10.60, "score": 3, "score_pts": "65 pts",
+                "symbol": "STRONG_RS", "exchange": "Binance", "entry": 10.65, "sl": 10.45,
+                "t1": 10.80, "t2": 10.90, "score": 3, "score_pts": "65 pts",
                 "actionable": False, "is_momentum": False, "bearish_smart_ok": True,
                 "good_rr": True, "vol_ratio_1h": 2.4, "atr1h_pct": 1.6,
                 "rsi_15m": 58.0, "ema20_dist_15m_pct": 0.5, "rsi_15m_slope3": 0.4,
