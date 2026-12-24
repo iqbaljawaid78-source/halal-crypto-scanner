@@ -74,10 +74,12 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
         else:
             building_mom = [
                 s for s in signals
-                if float(s.get("rsi_15m", 0) or 0) >= 58.0 and float(s.get("vol_ratio", 0) or 0) >= 1.2
+                if float(s.get("rsi_15m", 0) or 0) >= 58.0
+                and float(s.get("vol_ratio", 0) or 0) >= 1.2
+                and float(s.get("rsi_15m_slope3", 0) or 0) >= 0.0
             ]
             building_mom.sort(key=lambda x: (
-                -float(x.get("rsi_15m", 0) or 0),
+                float(x.get("rsi_15m", 99) or 99),
                 -float(x.get("vol_ratio", 0) or 0)
             ))
             if building_mom:
@@ -104,7 +106,6 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
                     (st.success if ok else st.warning)(msg)
     else:
         st.info("پہلے لائیو اسکینر میں اسکین چلائیں، پھر یہاں سگنل چنیں۔")
-
     if st.button("🔄 Refresh Results", key="pt_refresh"):
         n, errs = ps.refresh_open_trades()
         st.metric("چیک کیے گئے ٹریڈز", n)
@@ -218,6 +219,7 @@ def render_paper_tab(signals, fee_pct, capital, override_used=False):
                         st.error(m_msg)
         except Exception as e:
             st.error(f"CSV پڑھنے میں خرابی: {e}")
+
     st.markdown("#### 🛠️ Maintenance & Weekly Archive (Two-Step Confirmed)")
     r_c1, r_c2 = st.columns(2)
     with r_c1:
