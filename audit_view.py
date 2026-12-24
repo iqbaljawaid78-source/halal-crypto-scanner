@@ -141,8 +141,7 @@ def render_audit(closed_df):
     if df.empty:
         st.warning(f"منتخب کردہ ورژن (`{ver_choice}`) اور دورانیے ({tf_choice}) میں کوئی بند ٹریڈ نہیں ملی۔")
         return
-
-    strategy_df = df[~df["source"].astype(str).isin(["shadow", "CTRL", "feed", "feed_rest"])].copy()
+    strategy_df = df[~df["source"].astype(str).isin(["shadow", "CTRL", "feed", "feed_old", "feed_rest", "feed_old_rest"])].copy()
 
     st.markdown(f"##### 🏆 مجموعی خلاصہ — `{ver_choice}` (Excluding Shadow, CTRL & Feed Cohorts)")
     overall = _calc_group_stats(strategy_df)
@@ -268,7 +267,7 @@ def render_audit(closed_df):
         ("⚪ UNKNOWN (Legacy)", "UNKNOWN"),
     ]
     group_defs = [
-        ("Actionable", ~src_col.isin(["shadow", "CTRL", "feed", "feed_rest"])),
+        ("Actionable", ~src_col.isin(["shadow", "CTRL", "feed", "feed_old", "feed_rest", "feed_old_rest"])),
         ("Feed Top-N", src_col == "feed"),
         ("Shadow", src_col == "shadow"),
         ("CTRL", src_col == "CTRL"),
@@ -287,7 +286,6 @@ def render_audit(closed_df):
         st.dataframe(pd.DataFrame(tier_rows), use_container_width=True, hide_index=True)
     else:
         st.caption("ابھی تک کسی BTC Tier کی بند ٹریڈ دستیاب نہیں۔")
-
     with st.expander("📈 Optional What-If Equity Curve (R-Multiple Simulation)"):
         wc1, wc2 = st.columns([2, 2])
         whatif_grp = wc1.selectbox(
@@ -296,7 +294,6 @@ def render_audit(closed_df):
             key="audit_whatif_cohort"
         )
         whatif_risk = wc2.slider("Risk per Trade (% of Equity):", 0.1, 2.0, 0.5, 0.1, key="audit_whatif_risk")
-
         if whatif_grp == "Feed Top-N Only":
             w_df = df[src_col == "feed"].copy()
         elif whatif_grp == "Shadow Only":
@@ -333,7 +330,46 @@ def render_audit(closed_df):
                 f"assumes sequential trades; real drawdown can be larger because trades overlap."
             )
 
-    with st.expander(f"📜 بند ٹریڈز کا تفصیلی ریکارڈ ({len(df)})"):
+    tot_all = len(df)
+    tp_all = int((df["status"] == "TP").sum())
+    be_all = int((df["status"] == "BE").sum())
+    sl_all = int((df["status"] == "SL").sum())
+    exp_all = int((df["status"] == "EXPIRED").sum())
+    non_exp = tot_all - exp_all
+
+    tp_pct_all = (tp_all / tot_all * 100.0) if tot_all > 0 else 0.0
+    sl_pct_all = (sl_all / tot_all * 100.0) if tot_all > 0 else 0.0
+    be_pct_all = (be_all / tot_all * 100.0) if tot_all > 0 else 0.0
+    exp_pct_all = (exp_all / tot_all * 100.0) if tot_all > 0 else 0.0
+
+    tp_pct_non_exp = (tp_all / non_exp * 100.0) if non_exp > 0 else 0.0
+    sl_pct_non_exp = (sl_all / non_exp * 100.0) if non_exp > 0 else 0.0
+    be_pct_non_exp = (be_all / non_exp * 100.0) if non_exp > 0 else 0.0
+
+    st.markdown(f"##### 📜 بند ٹریڈز کا خلاصہ اور تفصیلی ریکارڈ ({tot_all})")
+    r_m1, r_m2, r_m3, r_m4 = st.columns(4)
+    r_m1.metric(
+        "کل بند ٹریڈز (Total)",
+        f"{tot_all}",
+        f"غیر ایکسپائرڈ: {non_exp} | ایکسپائرڈ: {exp_all} ({exp_pct_all:.1f}%)"
+    )
+    r_m2.metric(
+        "ٹارگٹ ہٹ (TP)",
+        f"{tp_all} ({tp_pct_all:.1f}%)",
+        f"غیر ایکسپائرڈ میں: {tp_pct_non_exp:.1f}% ({tp_all}/{non_exp})"
+    )
+    r_m3.metric(
+        "اسٹاپ لاس (SL)",
+        f"{sl_all} ({sl_pct_all:.1f}%)",
+        f"غیر ایکسپائرڈ میں: {sl_pct_non_exp:.1f}% ({sl_all}/{non_exp})"
+    )
+    r_m4.metric(
+        "بریک ایون (BE)",
+        f"{be_all} ({be_pct_all:.1f}%)",
+        f"غیر ایکسپائرڈ میں: {be_pct_non_exp:.1f}% ({be_all}/{non_exp})"
+    )
+
+    with st.expander(f"📜 بند ٹریڈز کا تفصیلی ریکارڈ ({tot_all}) — TP: {tp_pct_all:.1f}% ({tp_pct_non_exp:.1f}% غیر ایکسپائرڈ) | SL: {sl_pct_all:.1f}% ({sl_pct_non_exp:.1f}% غیر ایکسپائرڈ)"):
         c_disp = pd.DataFrame(index=df.index)
         c_disp["symbol"] = df["symbol"]
         c_disp["source"] = df["source"]
@@ -366,4 +402,3 @@ def render_audit(closed_df):
             "hit_h": lambda x: f"{x:.2f}h" if pd.notnull(x) else "—",
         })
         st.dataframe(sty, use_container_width=True, hide_index=True)
-
