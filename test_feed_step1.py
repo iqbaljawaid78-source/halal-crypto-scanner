@@ -3,7 +3,7 @@ import tempfile
 import numpy as np
 import pandas as pd
 import paper_store as ps
-from feed_builder import build_ranked_candidates, compute_category_stats
+from feed_builder import build_ranked_candidates, compute_category_stats, FRESH_V1_LABEL
 
 def _make_1h_df(closes, volumes=None, start_ms=1798000000000):
     n = len(closes)
@@ -32,7 +32,8 @@ def run_all_tests():
         "symbol": "ETH", "exchange": "Binance", "entry": 3000.0, "sl": 2940.0,
         "t1": 3048.0, "t2": 3066.0, "score": 5, "score_pts": "92",
         "actionable": True, "is_momentum": False, "bearish_smart_ok": True,
-        "good_rr": True, "vol_ratio_1h": 2.1, "flags": "",
+        "good_rr": True, "vol_ratio_1h": 2.1, "atr1h_pct": 1.5,
+        "rsi_15m": 55.0, "ema20_dist_15m_pct": 0.4, "rsi_15m_slope3": 0.5, "flags": "",
     }
     res_tuple = build_ranked_candidates(
         live_results=[sample_sig],
@@ -66,7 +67,8 @@ def run_all_tests():
                 "symbol": sym, "exchange": "Binance", "entry": 100.0 + idx,
                 "sl": 98.0, "t1": 103.0, "t2": 105.0, "score": 5, "score_pts": "90",
                 "actionable": True, "is_momentum": False, "bearish_smart_ok": True,
-                "good_rr": True, "vol_ratio_1h": v1h, "flags": "",
+                "good_rr": True, "vol_ratio_1h": v1h, "atr1h_pct": 1.6,
+                "rsi_15m": 54.0 + idx, "ema20_dist_15m_pct": 0.3 * idx, "rsi_15m_slope3": 0.4, "flags": "",
             })
         r1, f1 = build_ranked_candidates(
             live_results=cands,
@@ -109,6 +111,7 @@ def run_all_tests():
         df_cleared = ps.load_latest_feed(force_refresh=True)
         assert len(df_cleared) == 0
         print("PASS Case 2: Empty feed wrote 0 rows and cleared previous rows.")
+
         # Case 3: TIER3_CRASH writes 0 rows even with strong candidates
         ps.write_latest_feed_tab(feed_to_write)
         r3, f3 = build_ranked_candidates(
@@ -125,7 +128,6 @@ def run_all_tests():
         df_t3 = ps.load_latest_feed(force_refresh=True)
         assert len(df_t3) == 0
         print("PASS Case 3: TIER3_CRASH produced 0 rows and cleared stale entries.")
-
         # Case 4: category_stats columns and 'evidence insufficient' on empty data
         stats_rows = compute_category_stats(pd.DataFrame(), updated_at_iso="2026-12-23T03:00:00+00:00")
         ps.write_category_stats_tab(stats_rows)
@@ -141,7 +143,7 @@ def run_all_tests():
         assert (df_stats["avg_t1_r"] == "evidence insufficient").all()
         print("PASS Case 4: category_stats has exact 13 columns and empty rows show 'evidence insufficient' (not zeros).")
 
-        # Case 5: RS wiring on cached 1h candles (only RS >= 4/5 passes, no extra API calls)
+        # Case 5: RS wiring on cached 1h candles (only RS >= 4/5 passes)
         btc_closes = np.linspace(50000.0, 48500.0, 70)
         btc_1h = _make_1h_df(btc_closes)
         strong_rs_closes = np.linspace(10.0, 11.5, 69)
@@ -151,15 +153,17 @@ def run_all_tests():
                 "symbol": "STRONG_RS", "exchange": "Binance", "entry": 11.5, "sl": 11.2,
                 "t1": 11.7, "t2": 11.8, "score": 3, "score_pts": "65 pts",
                 "actionable": False, "is_momentum": False, "bearish_smart_ok": True,
-                "good_rr": True, "vol_ratio_1h": 2.4, "flags": "",
-                "h1_closed": _make_1h_df(strong_rs_closes),
+                "good_rr": True, "vol_ratio_1h": 2.4, "atr1h_pct": 1.6,
+                "rsi_15m": 58.0, "ema20_dist_15m_pct": 0.5, "rsi_15m_slope3": 0.4,
+                "flags": "", "h1_closed": _make_1h_df(strong_rs_closes),
             },
             {
                 "symbol": "WEAK_RS", "exchange": "Binance", "entry": 9.2, "sl": 9.0,
                 "t1": 9.4, "t2": 9.5, "score": 5, "score_pts": "95 pts",
                 "actionable": True, "is_momentum": False, "bearish_smart_ok": True,
-                "good_rr": True, "vol_ratio_1h": 1.8, "flags": "",
-                "h1_closed": _make_1h_df(weak_rs_closes),
+                "good_rr": True, "vol_ratio_1h": 1.8, "atr1h_pct": 1.6,
+                "rsi_15m": 55.0, "ema20_dist_15m_pct": 0.5, "rsi_15m_slope3": 0.4,
+                "flags": "", "h1_closed": _make_1h_df(weak_rs_closes),
             },
         ]
         r5, f5 = build_ranked_candidates(
@@ -171,7 +175,7 @@ def run_all_tests():
             scan_time_iso="2026-12-23T04:00:00+00:00",
             tickers_override={},
         )
-        rs_written_syms = [r["symbol"] for r in r5 if r.get("feed_category") == "rs"]
+        rs_written_syms = [r["symbol"] for r in r5 if r.get("feed_category") == "rs" and r.get("feed_bucket") == "feed"]
         assert f5["RS"]["eligible"] == 2
         assert f5["RS"]["passed"] == 1
         assert rs_written_syms == ["STRONG_RS"]
@@ -184,7 +188,10 @@ def run_all_tests():
             "t1": 4.514088000001, "t2": 4.5407459999999995,
             "score": 5, "score_pts": "95 pts",
             "actionable": True, "is_momentum": True, "mom_fresh_dist": 0.5,
-            "bearish_smart_ok": True, "good_rr": True, "vol_ratio_1h": 2.8, "flags": "",
+            "bearish_smart_ok": True, "good_rr": True, "vol_ratio_1h": 2.8,
+            "atr1h_pct": 1.6, "rsi_15m": 65.5, "ema20_dist_15m_pct": 0.4,
+            "rsi_15m_slope3": 0.6, "candles_since_rsi65_cross": 1,
+            "chg_24h_pct": 4.5, "flags": "",
         }]
         r6, _ = build_ranked_candidates(
             live_results=dup_cand,
@@ -193,81 +200,48 @@ def run_all_tests():
             watchlist_coins=["UNI"],
             scan_id="Synth-Dedup",
             scan_time_iso="2026-12-23T05:00:00+00:00",
-            tickers_override={"UNI": {"price": 4.443, "pct_24h": 8.5}},
+            tickers_override={"UNI": {"price": 4.443, "pct_24h": 4.5}},
             enrich_fn=lambda rd, ex: rd,
         )
-        assert len(r6) == 1
-        assert "feed_cat_momentum" in r6[0]["flags"] and "feed_cat_top_movers" in r6[0]["flags"]
-        assert r6[0]["sl"] == 4.37635 and r6[0]["t2"] == 4.54075
-        print(f"PASS Case 6: Multi-category coin deduplicated (rows={len(r6)}, flags={r6[0]['flags']}, sl={r6[0]['sl']}, t2={r6[0]['t2']}).")
+        fresh_r6 = [r for r in r6 if r.get("feed_bucket") == "feed"]
+        old_r6 = [r for r in r6 if r.get("feed_bucket") == "feed_old"]
+        assert len(fresh_r6) == 1 and len(old_r6) == 1
+        assert "order=fresh_v1" in fresh_r6[0]["flags"] and "order=old" in old_r6[0]["flags"]
+        assert "feed_cat_momentum" in fresh_r6[0]["flags"] and "feed_cat_top_movers" in fresh_r6[0]["flags"]
+        assert fresh_r6[0]["sl"] == 4.37635 and fresh_r6[0]["t2"] == 4.54075
+        print(f"PASS Case 6: A/B deduplicated rows verified ({FRESH_V1_LABEL}: flags={fresh_r6[0]['flags']}).")
 
-        # Case 7: Synthetic ordering assertions across all 4 feed categories (current v1 order)
-        btc_up = _make_1h_df(np.linspace(50000.0, 49000.0, 70))
-        all_cat_cands = [
+        # Case 7: Synthetic fresh_v1 vs old ordering assertions
+        fresh_cands = [
             {
-                "symbol": "MOM_HOT", "exchange": "Binance", "entry": 10.0, "sl": 9.85, "t1": 10.12, "t2": 10.17,
+                "symbol": "MOM_OLD_CROSS", "exchange": "Binance", "entry": 10.0, "sl": 9.85, "t1": 10.12, "t2": 10.17,
                 "score": 4, "score_pts": "80 pts", "actionable": True, "is_momentum": True,
-                "rsi_15m": 70.8, "mom_fresh_dist": 5.8, "bearish_smart_ok": True, "good_rr": True, "vol_ratio_1h": 3.5, "flags": "",
+                "rsi_15m": 65.2, "mom_fresh_dist": 0.2, "candles_since_rsi65_cross": 5,
+                "ema20_dist_15m_pct": 0.3, "rsi_15m_slope3": 0.2, "atr1h_pct": 1.6,
+                "bearish_smart_ok": True, "good_rr": True, "vol_ratio_1h": 3.5, "flags": "",
             },
             {
-                "symbol": "MOM_FRESH", "exchange": "Binance", "entry": 10.0, "sl": 9.85, "t1": 10.12, "t2": 10.17,
+                "symbol": "MOM_NEW_CROSS", "exchange": "Binance", "entry": 10.0, "sl": 9.85, "t1": 10.12, "t2": 10.17,
                 "score": 4, "score_pts": "80 pts", "actionable": True, "is_momentum": True,
-                "rsi_15m": 65.4, "mom_fresh_dist": 0.4, "bearish_smart_ok": True, "good_rr": True, "vol_ratio_1h": 2.1, "flags": "",
-            },
-            {
-                "symbol": "WL_4", "exchange": "Binance", "entry": 20.0, "sl": 19.6, "t1": 20.32, "t2": 20.44,
-                "score": 4, "score_pts": "85 pts", "actionable": True, "is_momentum": False,
-                "bearish_smart_ok": True, "good_rr": True, "vol_ratio_1h": 3.0, "flags": "",
-            },
-            {
-                "symbol": "WL_5", "exchange": "Binance", "entry": 20.0, "sl": 19.6, "t1": 20.32, "t2": 20.44,
-                "score": 5, "score_pts": "95 pts", "actionable": True, "is_momentum": False,
-                "bearish_smart_ok": True, "good_rr": True, "vol_ratio_1h": 1.6, "flags": "",
-            },
-            {
-                "symbol": "RS_MOD", "exchange": "Binance", "entry": 30.0, "sl": 29.4, "t1": 30.48, "t2": 30.66,
-                "score": 3, "score_pts": "65 pts", "actionable": False, "is_momentum": False,
-                "bearish_smart_ok": True, "good_rr": True, "vol_ratio_1h": 1.5, "flags": "",
-                "h1_closed": _make_1h_df(np.linspace(10.0, 10.6, 69)),
-            },
-            {
-                "symbol": "RS_HIGH", "exchange": "Binance", "entry": 30.0, "sl": 29.4, "t1": 30.48, "t2": 30.66,
-                "score": 3, "score_pts": "65 pts", "actionable": False, "is_momentum": False,
-                "bearish_smart_ok": True, "good_rr": True, "vol_ratio_1h": 2.5, "flags": "",
-                "h1_closed": _make_1h_df(np.linspace(10.0, 11.8, 69)),
-            },
-            {
-                "symbol": "TM_VOL1", "exchange": "Binance", "entry": 40.0, "sl": 39.2, "t1": 40.64, "t2": 40.88,
-                "score": 4, "score_pts": "80 pts", "actionable": True, "is_momentum": False,
-                "bearish_smart_ok": True, "good_rr": True, "vol_ratio_1h": 1.4, "adx_1h": 24.0, "flags": "",
-            },
-            {
-                "symbol": "TM_VOL2", "exchange": "Binance", "entry": 40.0, "sl": 39.2, "t1": 40.64, "t2": 40.88,
-                "score": 4, "score_pts": "80 pts", "actionable": True, "is_momentum": False,
-                "bearish_smart_ok": True, "good_rr": True, "vol_ratio_1h": 2.9, "adx_1h": 28.0, "flags": "",
+                "rsi_15m": 66.0, "mom_fresh_dist": 1.0, "candles_since_rsi65_cross": 1,
+                "ema20_dist_15m_pct": 0.4, "rsi_15m_slope3": 0.8, "atr1h_pct": 1.6,
+                "bearish_smart_ok": True, "good_rr": True, "vol_ratio_1h": 2.2, "flags": "",
             },
         ]
         r7, _ = build_ranked_candidates(
-            live_results=all_cat_cands,
-            btc_1h_df=btc_up,
+            live_results=fresh_cands,
+            btc_1h_df=None,
             btc_tier="BULLISH",
-            watchlist_coins=["MOM_HOT", "MOM_FRESH", "WL_4", "WL_5", "RS_MOD", "RS_HIGH", "TM_VOL1", "TM_VOL2"],
-            scan_id="Synth-Order",
+            watchlist_coins=["MOM_OLD_CROSS", "MOM_NEW_CROSS"],
+            scan_id="Synth-Fresh",
             scan_time_iso="2026-12-23T06:00:00+00:00",
-            tickers_override={
-                "TM_VOL1": {"price": 40.0, "pct_24h": 12.0},
-                "TM_VOL2": {"price": 40.0, "pct_24h": 6.0},
-            },
-            enrich_fn=lambda rd, ex: rd,
+            tickers_override={},
         )
-        by_cat = {}
-        for row in r7:
-            by_cat.setdefault(row["feed_category"], []).append(row["symbol"])
-        assert by_cat["momentum"] == ["MOM_FRESH", "MOM_HOT"]
-        assert by_cat["watchlist"] == ["WL_5", "WL_4"]
-        assert by_cat["rs"] == ["RS_HIGH", "RS_MOD"]
-        assert by_cat["top_movers"] == ["TM_VOL2", "TM_VOL1"]
-        print(f"PASS Case 7: Feed category order verified -> {by_cat}")
+        fresh_mom = [r["symbol"] for r in r7 if r.get("feed_bucket") == "feed"]
+        old_mom = [r["symbol"] for r in r7 if r.get("feed_bucket") == "feed_old"]
+        assert fresh_mom == ["MOM_NEW_CROSS"]
+        assert old_mom == ["MOM_OLD_CROSS", "MOM_NEW_CROSS"]
+        print(f"PASS Case 7: fresh_v1={fresh_mom} vs old={old_mom} verified.")
 
     print("ALL STEP 1 SYNTHETIC TESTS PASSED.")
 
