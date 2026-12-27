@@ -130,6 +130,7 @@ def step_scan():
         b_stats = scan_out.get("batch_stats", {})
         by_src = b_stats.get("by_source", {})
         skip_cd = b_stats.get("skipped_cooldown", 0)
+        skip_dets = b_stats.get("skipped_details", [])
         btc_t = scan_out["btc_tier"]
         sid = scan_out["scan_id"]
         now_iso = scan_out.get("scan_time_iso") or datetime.now(timezone.utc).isoformat()
@@ -145,6 +146,8 @@ def step_scan():
             f"feed={by_src.get('feed', 0)} | feed_old={by_src.get('feed_old', 0)} | "
             f"skipped_cooldown={skip_cd}"
         )
+        if skip_dets:
+            print("Cooldown Blockers:", " | ".join(skip_dets))
 
         if skipped_cnt > 0:
             reason = f"{skipped_cnt} invalid trade rows were skipped"
@@ -157,7 +160,6 @@ def step_scan():
             _save_state({"scan_ok": False, "scan_reason": reason})
             print(f"ERROR: {reason}")
             return 1
-
         feed_tabs_ok = True
         feed_tabs_err = ""
         try:
@@ -188,15 +190,15 @@ def step_scan():
             stats_rows = compute_category_stats(all_trades_df, updated_at_iso=now_iso)
             ps.write_category_stats_tab(stats_rows)
 
-            m_f = funnel.get("MOM", {"eligible": 0, "passed": 0, "written": 0})
-            w_f = funnel.get("WATCH", {"eligible": 0, "passed": 0, "written": 0})
-            r_f = funnel.get("RS", {"eligible": 0, "passed": 0, "written": 0})
-            t_f = funnel.get("TOP", {"eligible": 0, "passed": 0, "written": 0})
+            m_f = funnel.get("MOM", {"eligible": 0, "passed": 0, "written": 0, "drop_reasons": {}})
+            w_f = funnel.get("WATCH", {"eligible": 0, "passed": 0, "written": 0, "drop_reasons": {}})
+            r_f = funnel.get("RS", {"eligible": 0, "passed": 0, "written": 0, "drop_reasons": {}})
+            t_f = funnel.get("TOP", {"eligible": 0, "passed": 0, "written": 0, "drop_reasons": {}})
             print(
-                f"Feed Funnel -> MOM: eligible={m_f['eligible']} passed={m_f['passed']} written={m_f['written']} | "
-                f"WATCH: eligible={w_f['eligible']} passed={w_f['passed']} written={w_f['written']} | "
-                f"RS: eligible={r_f['eligible']} passed={r_f['passed']} written={r_f['written']} | "
-                f"TOP: eligible={t_f['eligible']} passed={t_f['passed']} written={t_f['written']}"
+                f"Feed Funnel -> MOM: eligible={m_f['eligible']} passed={m_f['passed']} written={m_f['written']} drop={m_f.get('drop_reasons', {})} | "
+                f"WATCH: eligible={w_f['eligible']} passed={w_f['passed']} written={w_f['written']} drop={w_f.get('drop_reasons', {})} | "
+                f"RS: eligible={r_f['eligible']} passed={r_f['passed']} written={r_f['written']} drop={r_f.get('drop_reasons', {})} | "
+                f"TOP: eligible={t_f['eligible']} passed={t_f['passed']} written={t_f['written']} drop={t_f.get('drop_reasons', {})}"
             )
             print(f"Top filter blocker: {funnel.get('top_blocker', 'none')}")
 
@@ -212,8 +214,18 @@ def step_scan():
             print(f"New Columns Non-Empty (rows={len(just_written)}, by_source={src_counts}): {non_empty_counts}")
 
             sdf_all = ps.load_scans()
-            cron_s = sdf_all[sdf_all["scan_source"].astype(str).str.strip().str.lower() == "cron"].tail(5)
-            last5_sids = set(cron_s["scan_id"].astype(str).str.strip())
+            cron_s = sdf_all[sdf_all["scan_source"].astype(str).str.strip().str.lower() == "cron"].tail(24)
+            sids_24 = list(cron_s["scan_id"].astype(str).str.strip())
+            f_zero_old_pos = 0
+            for x_sid in sids_24:
+                sub_s = all_trades_df[all_trades_df["scan_id"].astype(str).str.strip() == x_sid]
+                f_cnt = int((sub_s["source"] == "feed").sum())
+                fo_cnt = int((sub_s["source"] == "feed_old").sum())
+                if f_cnt == 0 and fo_cnt > 0:
+                    f_zero_old_pos += 1
+            print(f"A/B Balance (last {len(sids_24)} cron scans): feed=0 & feed_old>0 in {f_zero_old_pos}/{len(sids_24)} scans")
+
+            last5_sids = set(sids_24[-5:])
             rows_last5 = int(all_trades_df["scan_id"].astype(str).str.strip().isin(last5_sids).sum())
             avg_per_scan = round(rows_last5 / max(1, len(last5_sids)), 2)
             print(f"Measured Rows-Per-Scan (last {len(last5_sids)} cron scans): total={rows_last5} | avg={avg_per_scan} rows/scan")
@@ -278,4 +290,3 @@ if __name__ == "__main__":
         sys.exit(step_scan())
     else:
         sys.exit(step_summary())
-
