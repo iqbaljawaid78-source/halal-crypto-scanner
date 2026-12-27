@@ -198,32 +198,45 @@ def _prep_1h_frame(df1h):
     d = d[~d.index.duplicated(keep="last")].sort_index()
     return normalize_1h(d)
 
-def _passes_fresh_base(r):
+def _fresh_base_fail_reason(r):
     cfg = FRESH_V1_CONFIG
     if _fval(r.get("atr1h_pct"), 0.0) < cfg["ATR1H_MIN"]:
-        return False
+        return "atr1h<1.2"
     if _fval(r.get("rsi_15m"), 99.0) > cfg["RSI15_MAX"]:
-        return False
+        return "rsi15>68"
     if _fval(r.get("ema20_dist_15m_pct"), 99.0) > cfg["EMA20_DIST_15M_MAX"]:
-        return False
+        return "ema20_dist>1.5"
     if _fval(r.get("rsi_15m_slope3"), -99.0) < cfg["RSI15_SLOPE3_MIN"]:
-        return False
-    return True
+        return "rsi_slope3<0"
+    return ""
 
 def _rank_pools_fresh_v1(mom_pool, wl_pool, rs_pool, tm_pool):
     cfg = FRESH_V1_CONFIG
-    f_mom = [
-        r for r in mom_pool
-        if _passes_fresh_base(r)
-        and int(_fval(r.get("candles_since_rsi65_cross"), 999)) <= cfg["MOM_CROSS_CANDLES_MAX"]
-    ]
+    drop_reasons = {"MOM": Counter(), "WATCH": Counter(), "RS": Counter(), "TOP": Counter()}
+
+    f_mom = []
+    for r in mom_pool:
+        br = _fresh_base_fail_reason(r)
+        if br:
+            drop_reasons["MOM"][br] += 1
+            continue
+        if int(_fval(r.get("candles_since_rsi65_cross"), 999)) > cfg["MOM_CROSS_CANDLES_MAX"]:
+            drop_reasons["MOM"]["cross_candles>3"] += 1
+            continue
+        f_mom.append(r)
     f_mom.sort(key=lambda x: (
         int(_fval(x.get("candles_since_rsi65_cross"), 999)),
         _fval(x.get("ema20_dist_15m_pct"), 999.0),
         -_fval(x.get("vol_ratio_1h"), 0.0),
     ))
 
-    f_wl = [r for r in wl_pool if _passes_fresh_base(r)]
+    f_wl = []
+    for r in wl_pool:
+        br = _fresh_base_fail_reason(r)
+        if br:
+            drop_reasons["WATCH"][br] += 1
+            continue
+        f_wl.append(r)
     def _wl_rsi_rank(x):
         r15 = _fval(x.get("rsi_15m"), 99.0)
         in_band = (cfg["WL_RSI15_IDEAL_LOW"] <= r15 <= cfg["WL_RSI15_IDEAL_HIGH"])
@@ -234,23 +247,35 @@ def _rank_pools_fresh_v1(mom_pool, wl_pool, rs_pool, tm_pool):
         -_fval(str(x.get("score_pts", "0")).replace("pts", "").strip(), 0.0),
     ))
 
-    f_rs = [
-        r for r in rs_pool
-        if _passes_fresh_base(r)
-        and (cfg["RS24_MIN"] <= _fval(r.get("rs_excess_pct"), 0.0) <= cfg["RS24_MAX"])
-        and (_fval(r.get("rs_6h_pct"), 0.0) >= cfg["RS6_MIN"])
-    ]
+    f_rs = []
+    for r in rs_pool:
+        br = _fresh_base_fail_reason(r)
+        if br:
+            drop_reasons["RS"][br] += 1
+            continue
+        rs24 = _fval(r.get("rs_excess_pct"), 0.0)
+        if not (cfg["RS24_MIN"] <= rs24 <= cfg["RS24_MAX"]):
+            drop_reasons["RS"]["rs24_out_of_1_5"] += 1
+            continue
+        if _fval(r.get("rs_6h_pct"), 0.0) < cfg["RS6_MIN"]:
+            drop_reasons["RS"]["rs6<0.5"] += 1
+            continue
+        f_rs.append(r)
     f_rs.sort(key=lambda x: -_fval(x.get("rs_6h_pct"), 0.0))
 
     f_tm = []
     for r in tm_pool:
-        if not _passes_fresh_base(r):
+        br = _fresh_base_fail_reason(r)
+        if br:
+            drop_reasons["TOP"][br] += 1
             continue
         chg = _fval(r.get("chg_24h_pct", r.get("pct_24h")), 0.0)
         if not (cfg["TM_CHG24_MIN"] <= chg <= cfg["TM_CHG24_MAX"]):
+            drop_reasons["TOP"]["chg24_out_of_1.5_8"] += 1
             continue
         fl = str(r.get("flags", "")).lower()
         if any(bad in fl for bad in ("extended", "spike-fade")):
+            drop_reasons["TOP"]["extended_or_fade"] += 1
             continue
         f_tm.append(r)
     f_tm.sort(key=lambda x: (
@@ -263,12 +288,13 @@ def _rank_pools_fresh_v1(mom_pool, wl_pool, rs_pool, tm_pool):
         "watchlist": f_wl,
         "rs": f_rs,
         "top_movers": f_tm,
-    }
+    }, drop_reasons
 
 def _collect_order_rows(pools, cat_order, order_tag, bucket_top_name, bucket_rest_name, scan_id, scan_time_iso, tier_u):
     out_rows = []
     seen_by_sym = {}
     written_by_cat = {c: 0 for c in cat_order}
+    dup_by_cat = {c: 0 for c in cat_order}
     for cat in cat_order:
         items = pools.get(cat, [])[: FEED_RANK_CONFIG["LOG_REST_END"]]
         for rank_idx, item in enumerate(items, start=1):
@@ -279,6 +305,8 @@ def _collect_order_rows(pools, cat_order, order_tag, bucket_top_name, bucket_res
                 existing_row = seen_by_sym[sym_u]
                 prev_flags = str(existing_row.get("flags", "")).strip()
                 existing_row["flags"] = f"{prev_flags};{feed_flag}" if prev_flags else feed_flag
+                if is_top:
+                    dup_by_cat[cat] += 1
                 if is_top and existing_row.get("feed_bucket") != bucket_top_name:
                     existing_row["feed_bucket"] = bucket_top_name
                     written_by_cat[cat] += 1
@@ -303,7 +331,7 @@ def _collect_order_rows(pools, cat_order, order_tag, bucket_top_name, bucket_res
             row_copy["btc_tier"] = tier_u
             out_rows.append(row_copy)
             seen_by_sym[sym_u] = row_copy
-    return out_rows, written_by_cat
+    return out_rows, written_by_cat, dup_by_cat
 def build_ranked_candidates(
     live_results,
     btc_1h_df,
@@ -321,10 +349,10 @@ def build_ranked_candidates(
     tier_u = str(btc_tier or "").strip().upper()
     blockers = Counter()
     funnel = {
-        "MOM": {"eligible": 0, "passed": 0, "written": 0},
-        "WATCH": {"eligible": 0, "passed": 0, "written": 0},
-        "RS": {"eligible": 0, "passed": 0, "written": 0},
-        "TOP": {"eligible": 0, "passed": 0, "written": 0},
+        "MOM": {"eligible": 0, "passed": 0, "written": 0, "drop_reasons": {}},
+        "WATCH": {"eligible": 0, "passed": 0, "written": 0, "drop_reasons": {}},
+        "RS": {"eligible": 0, "passed": 0, "written": 0, "drop_reasons": {}},
+        "TOP": {"eligible": 0, "passed": 0, "written": 0, "drop_reasons": {}},
         "top_blocker": "none (0 removed)",
     }
     if tier_u == "TIER3_CRASH" or not live_results:
@@ -453,19 +481,24 @@ def build_ranked_candidates(
         "rs": rs_pool,
         "top_movers": tm_pool,
     }
-    fresh_pools = _rank_pools_fresh_v1(mom_pool, wl_pool, rs_pool, tm_pool)
+    fresh_pools, drop_reasons = _rank_pools_fresh_v1(mom_pool, wl_pool, rs_pool, tm_pool)
     cat_to_key = {"momentum": "MOM", "watchlist": "WATCH", "rs": "RS", "top_movers": "TOP"}
     cat_order = get_category_order(tier_u)
 
-    fresh_rows, fresh_written = _collect_order_rows(
+    fresh_rows, fresh_written, fresh_dups = _collect_order_rows(
         fresh_pools, cat_order, "fresh_v1", "feed", "feed_rest", scan_id, scan_time_iso, tier_u
     )
-    old_rows, _ = _collect_order_rows(
+    old_rows, _, _ = _collect_order_rows(
         old_pools, cat_order, "old", "feed_old", "feed_old_rest", scan_id, scan_time_iso, tier_u
     )
 
     for cat in cat_order:
-        funnel[cat_to_key[cat]]["written"] = fresh_written.get(cat, 0)
+        k = cat_to_key[cat]
+        funnel[k]["written"] = fresh_written.get(cat, 0)
+        dr = dict(drop_reasons.get(k, {}))
+        if fresh_dups.get(cat, 0) > 0:
+            dr["duplicate_in_higher_cat"] = fresh_dups[cat]
+        funnel[k]["drop_reasons"] = dr
 
     if blockers:
         top_b_name, top_b_cnt = blockers.most_common(1)[0]
@@ -608,4 +641,3 @@ def compute_category_stats(all_trades_df, updated_at_iso=""):
             })
 
     return out_rows
-
