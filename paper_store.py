@@ -401,7 +401,6 @@ def _overwrite_small_tab(tab_name, cols_list, rows_dicts, local_file):
     else:
         df_out = pd.DataFrame(rows_dicts, columns=cols_list) if rows_dicts else pd.DataFrame(columns=cols_list)
         df_out.to_csv(local_file, index=False)
-
 def write_latest_feed_tab(feed_rows):
     _overwrite_small_tab("latest_feed", LATEST_FEED_COLS, feed_rows, LATEST_FEED_FILE)
     _FEED_CACHE["ts"] = 0.0
@@ -591,6 +590,14 @@ def repair_unknown_btc_tiers():
         _save_local(df)
 
     return len(updated_by_id), f"Repaired {len(updated_by_id)} rows via exact scan_id ({unmatched} rows kept as UNKNOWN)."
+
+def _extract_order_tag(flags_str):
+    for part in str(flags_str or "").split(";"):
+        p = part.strip()
+        if p.startswith("order="):
+            return p
+    return "order=legacy"
+
 def _build_trade_row(sig, source, capital, fee_pct, override_used, scan_id, now_dt, row_id):
     raw_tier = str(sig.get("btc_tier", "")).strip().upper()
     if raw_tier not in VALID_BTC_TIERS:
@@ -666,6 +673,7 @@ def add_trades_batch_detailed(items, capital, fee_pct, override_used=False, scan
         "logged_total": 0,
         "skipped_invalid": 0,
         "skipped_cooldown": 0,
+        "skipped_details": [],
         "by_source": {"actionable": 0, "shadow": 0, "CTRL": 0, "feed": 0, "feed_old": 0, "feed_rest": 0},
     }
     if not items:
@@ -673,18 +681,21 @@ def add_trades_batch_detailed(items, capital, fee_pct, override_used=False, scan
 
     df = load()
     now_dt = now_utc()
-    existing_open = set()
-    recent_pairs = set()
+    existing_open = {}
+    recent_pairs = {}
 
     if not df.empty:
         for _, r in df.iterrows():
             sym = str(r.get("symbol", "")).strip()
             src = str(r.get("source", "")).strip()
+            otag = _extract_order_tag(r.get("flags", "")) if src == "feed" else ""
+            key = (sym, src, otag)
+            info_str = f"source={src},{otag or 'none'},opened_at={r.get('opened_at', '')}"
             if str(r.get("status", "")).strip() == "OPEN":
-                existing_open.add((sym, src))
+                existing_open[key] = info_str
             try:
                 if (now_dt - datetime.fromisoformat(str(r.get("opened_at", "")))).total_seconds() < 14400:
-                    recent_pairs.add((sym, src))
+                    recent_pairs[key] = info_str
             except Exception:
                 pass
 
@@ -693,8 +704,12 @@ def add_trades_batch_detailed(items, capital, fee_pct, override_used=False, scan
     for idx, (sig, source) in enumerate(items):
         sym = str(sig.get("symbol", "")).strip()
         src = str(source).strip()
-        if (sym, src) in existing_open or (sym, src) in recent_pairs:
+        otag = _extract_order_tag(sig.get("flags", "")) if src == "feed" else ""
+        key = (sym, src, otag)
+        if key in existing_open or key in recent_pairs:
             stats["skipped_cooldown"] += 1
+            blocker = existing_open.get(key) or recent_pairs.get(key) or "unknown"
+            stats["skipped_details"].append(f"{sym}({src}): blocked by [{blocker}]")
             continue
         row_id = f"{sym}-{src}-{base_ts}-{idx}"
         try:
@@ -703,8 +718,8 @@ def add_trades_batch_detailed(items, capital, fee_pct, override_used=False, scan
             stats["skipped_invalid"] += 1
             print(f"Skipping invalid trade row ({sym}/{src}): {ve}")
             continue
-        existing_open.add((sym, src))
-        recent_pairs.add((sym, src))
+        existing_open[key] = f"source={src},{otag or 'none'},opened_at={now_dt.isoformat()}"
+        recent_pairs[key] = existing_open[key]
         new_rows.append(built)
 
         bucket_key = "actionable" if src in ("auto", "MOM", "MOM2", "main") else src
@@ -730,7 +745,6 @@ def add_trades_batch_detailed(items, capital, fee_pct, override_used=False, scan
 def add_trades_batch(items, capital, fee_pct, override_used=False, scan_id=""):
     st_res = add_trades_batch_detailed(items, capital, fee_pct, override_used=override_used, scan_id=scan_id)
     return st_res["logged_total"], st_res["skipped_invalid"]
-
 def refresh_open_trades(source_filter=None):
     is_gs, _ = get_storage_status()
     df = load(force_refresh=True)
