@@ -544,8 +544,10 @@ def compute_category_stats(all_trades_df, updated_at_iso=""):
     for (blk, tg), grp in ctrl_df.groupby(["_block", "_tier_u"]):
         ctrl_block_means[(blk, tg)] = float(grp["_r1"].mean())
 
+    flags_s = closed["flags"].astype(str)
     feed_df = closed[
         (closed["source"] == "feed")
+        & (flags_s.str.contains("order=fresh_v1", na=False))
         & (closed["_block"] != "")
         & (closed["_r1"].notnull())
     ].copy()
@@ -606,3 +608,4 @@ def compute_category_stats(all_trades_df, updated_at_iso=""):
             })
 
     return out_rows
+
