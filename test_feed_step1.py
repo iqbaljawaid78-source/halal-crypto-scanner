@@ -278,13 +278,13 @@ def run_all_tests():
             },
             {
                 "symbol": "TM_FAR", "exchange": "Binance", "entry": 40.0, "sl": 39.2, "t1": 40.64, "t2": 40.88,
-                "score": 4, "score_pts": "80 pts", "actionable": True, "is_momentum": False,
+                "score": 4, "score_pts": "80 pts", "actionable": False, "is_momentum": False,
                 "rsi_15m": 60.0, "ema20_dist_15m_pct": 1.3, "rsi_15m_slope3": 0.4, "atr1h_pct": 1.6,
                 "chg_24h_pct": 6.5, "bearish_smart_ok": True, "good_rr": True, "vol_ratio": 1.8, "vol_ratio_1h": 2.5, "flags": "",
             },
             {
                 "symbol": "TM_NEAR", "exchange": "Binance", "entry": 40.0, "sl": 39.2, "t1": 40.64, "t2": 40.88,
-                "score": 4, "score_pts": "80 pts", "actionable": True, "is_momentum": False,
+                "score": 4, "score_pts": "80 pts", "actionable": False, "is_momentum": False,
                 "rsi_15m": 56.0, "ema20_dist_15m_pct": 0.3, "rsi_15m_slope3": 0.5, "atr1h_pct": 1.6,
                 "chg_24h_pct": 3.2, "bearish_smart_ok": True, "good_rr": True, "vol_ratio": 1.6, "vol_ratio_1h": 1.9, "flags": "",
             },
@@ -327,4 +327,5 @@ def run_all_tests():
 
 if __name__ == "__main__":
     run_all_tests()
+
 
