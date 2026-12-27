@@ -224,7 +224,7 @@ def render_audit(closed_df):
         st.dataframe(pd.DataFrame(cat_rows), use_container_width=True, hide_index=True)
 
     st.markdown("##### 🎯 Feed Top-N vs Rest vs CTRL")
-    st.caption("package comparison (selection + exit rules), not selection skill")
+st.caption("package comparison: gates + order + exit rules; not selection skill")
     feed_comp_groups = [
         ("🎯 Feed Top-N (source='feed', Ranks 1–3)", df[src_col == "feed"]),
         ("📋 Feed Rest (source='feed_rest', Ranks 4–6)", df[src_col == "feed_rest"]),
