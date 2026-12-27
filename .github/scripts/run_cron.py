@@ -199,6 +199,25 @@ def step_scan():
                 f"TOP: eligible={t_f['eligible']} passed={t_f['passed']} written={t_f['written']}"
             )
             print(f"Top filter blocker: {funnel.get('top_blocker', 'none')}")
+
+            mom_old_disp = [r for r in ranked_all if r.get("feed_bucket") == "feed_old" and "feed_cat_momentum" in str(r.get("flags", ""))]
+            mom_fresh_disp = [r for r in ranked_all if r.get("feed_bucket") == "feed" and "feed_cat_momentum" in str(r.get("flags", ""))]
+            print("Momentum Final Order (old):", [(r["symbol"], r.get("rsi_15m"), r.get("mom_fresh_dist"), r.get("vol_ratio_1h")) for r in mom_old_disp])
+            print("Momentum Final Order (fresh_v1):", [(r["symbol"], r.get("rsi_15m"), r.get("candles_since_rsi65_cross"), r.get("ema20_dist_15m_pct"), r.get("vol_ratio_1h")) for r in mom_fresh_disp])
+
+            just_written = all_trades_df[all_trades_df["scan_id"].astype(str) == str(sid)]
+            new_cols = ["rsi_15m_slope3", "rsi_1h", "ema20_dist_15m_pct", "chg_24h_pct", "hi24_dist_pct", "candles_since_rsi65_cross"]
+            non_empty_counts = {c: int((just_written[c].astype(str).str.strip() != "").sum()) for c in new_cols if c in just_written.columns}
+            src_counts = just_written["source"].value_counts().to_dict() if not just_written.empty else {}
+            print(f"New Columns Non-Empty (rows={len(just_written)}, by_source={src_counts}): {non_empty_counts}")
+
+            sdf_all = ps.load_scans()
+            cron_s = sdf_all[sdf_all["scan_source"].astype(str).str.strip().str.lower() == "cron"].tail(5)
+            last5_sids = set(cron_s["scan_id"].astype(str).str.strip())
+            rows_last5 = int(all_trades_df["scan_id"].astype(str).str.strip().isin(last5_sids).sum())
+            avg_per_scan = round(rows_last5 / max(1, len(last5_sids)), 2)
+            print(f"Measured Rows-Per-Scan (last {len(last5_sids)} cron scans): total={rows_last5} | avg={avg_per_scan} rows/scan")
+
             empty_c, total_c = ps.get_recent_empty_feed_stats(last_n=24)
             pct_empty = (empty_c / total_c * 100.0) if total_c > 0 else 0.0
             print(
@@ -259,3 +278,4 @@ if __name__ == "__main__":
         sys.exit(step_scan())
     else:
         sys.exit(step_summary())
+
