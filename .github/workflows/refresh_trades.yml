@@ -38,7 +38,7 @@ jobs:
 
       - name: Compile headless modules & run offline Step 1 tests
         run: |
-          python -m py_compile engine.py paper_engine.py scan_runner.py feed_builder.py momentum_guard.py market_health.py relative_strength.py health_report.py review_pack.py .github/scripts/run_cron.py
+          python -m py_compile engine.py paper_engine.py scan_runner.py feed_builder.py momentum_guard.py market_health.py relative_strength.py health_report.py feature_study.py review_pack.py .github/scripts/run_cron.py
           python test_feed_step1.py | tee /tmp/step1_test.log
 
       - name: Step A - Refresh Open Practice Trades
@@ -74,5 +74,6 @@ jobs:
           GSHEET_URL: ${{ secrets.GSHEET_URL }}
           GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
           GITHUB_TOKEN_EXPIRES: ${{ secrets.GITHUB_TOKEN_EXPIRES }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python .github/scripts/run_cron.py --step summary
