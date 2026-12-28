@@ -25,7 +25,8 @@ LATEST_FEED_FILE = "latest_feed.csv"
 CAT_STATS_FILE = "category_stats.csv"
 
 COLS = [
-    "id", "symbol", "exchange", "source", "model_version", "eval_version", "scan_id",
+    "id", "symbol", "exchange", "source",     "id", "symbol", "exchange", "source", "model_version", "eval_version", "rules_hash", "scan_id",
+
     "opened_at", "entry", "sl", "t1", "t2", "exit_target", "est_hours", "est_hours_alt",
     "score_n", "score_pts", "tier", "btc_state", "btc_tier", "override",
     "vol_ratio", "vol_ratio_1h", "vol_pct_1h",
@@ -582,22 +583,29 @@ def repair_unknown_btc_tiers():
                 batch_payload.append({
                     "range": f"A{row_idx}:{end_col_let}{row_idx}",
                     "values": [[str(upd.get(h, "")) for h in headers]]
-                })
-        if batch_payload:
-            _gsheet_retry(lambda: ws.batch_update(batch_payload, value_input_option="RAW"))
-        _clear_read_cache()
-    else:
-        _save_local(df)
+def _build_trade_row(sig, source, capital, fee_pct, override_used, scan_id, now_dt, row_id):
+    raw_tier = str(sig.get("btc_tier", "")).strip().upper()
+    if raw_tier not in VALID_BTC_TIERS:
+        raise ValueError(f"Missing valid btc_tier on signal for {sig.get('symbol')} (got '{raw_tier}')")
 
-    return len(updated_by_id), f"Repaired {len(updated_by_id)} rows via exact scan_id ({unmatched} rows kept as UNKNOWN)."
+    r_hash = str(sig.get("rules_hash", "")).strip()
+    if not r_hash:
+        try:
+            from health_report import get_current_rules_hash
+            r_hash = get_current_rules_hash()
+        except Exception:
+            r_hash = ""
 
-def _extract_order_tag(flags_str):
-    for part in str(flags_str or "").split(";"):
-        p = part.strip()
-        if p.startswith("order="):
-            return p
-    return "order=legacy"
-
+    ov_val = sig.get("override_tag") or ("ON" if override_used else "OFF")
+    final_scan_id = str(scan_id or sig.get("scan_id", ""))
+    row = {c: "" for c in COLS}
+    row.update({
+        "id": row_id,
+        "symbol": str(sig["symbol"]).strip(), "exchange": str(sig["exchange"]),
+        "source": str(source).strip(), "model_version": str(sig.get("model_version", MODEL_VERSION)),
+        "eval_version": "",
+        "rules_hash": r_hash,
+        "scan_id": final_scan_id,
 def _build_trade_row(sig, source, capital, fee_pct, override_used, scan_id, now_dt, row_id):
     raw_tier = str(sig.get("btc_tier", "")).strip().upper()
     if raw_tier not in VALID_BTC_TIERS:
