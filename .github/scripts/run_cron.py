@@ -280,6 +280,13 @@ def step_summary():
     except Exception as he:
         print(f"Health report error: {he}", flush=True)
 
+    if datetime.now(timezone.utc).hour == 0:
+        try:
+            from feature_study import build_feature_study_report
+            print("\n" + build_feature_study_report(), flush=True)
+        except Exception as fse:
+            print(f"Feature study error: {fse}", flush=True)
+
     if tot_sec > 120.0:
         print(f"ERROR: Runtime {tot_sec}s exceeded 120s (2-minute) limit.", flush=True)
         return 1
@@ -288,4 +295,5 @@ def step_summary():
         return 1
     print("SUCCESS: All cron steps passed.", flush=True)
     return 0
+
 
