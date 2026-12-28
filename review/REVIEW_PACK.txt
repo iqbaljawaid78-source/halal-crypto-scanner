@@ -1,4 +1,5 @@
 === 1. GIT LOG SINCE 2026-12-23 ===
+03a2b3b chore: update review/REVIEW_PACK.txt [skip ci]
 0f60aef chore: update review/REVIEW_PACK.txt [skip ci]
 13ec7ae chore: update review/REVIEW_PACK.txt [skip ci]
 e7a1343 Update refresh_trades.yml
@@ -59,29 +60,14 @@ d66259f Update paper_store.py
 5c881a6 Update feed_builder.py
 
 === 2. GIT DIFF --STAT SINCE 2026-12-23 ===
-.github/scripts/run_cron.py          |  8 ++++
+.github/scripts/run_cron.py          |  8 +++++
  .github/workflows/refresh_trades.yml |  3 +-
- app.py                               |  4 ++
- review/REVIEW_PACK.txt               | 80 ++++++++++++++++++++++++------------
- 4 files changed, 67 insertions(+), 28 deletions(-)
+ review/REVIEW_PACK.txt               | 62 ++++++++++++++++++++----------------
+ 3 files changed, 45 insertions(+), 28 deletions(-)
 
 === 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
 --- engine.py (momentum eligibility) ---
 fatal: invalid object name '175,215'.
---- .github/workflows/refresh_trades.yml ---
-diff --git a/.github/workflows/refresh_trades.yml b/.github/workflows/refresh_trades.yml
-index 0577f6a..7236a46 100644
---- a/.github/workflows/refresh_trades.yml
-+++ b/.github/workflows/refresh_trades.yml
-@@ -40,3 +40,3 @@ jobs:
-         run: |
--          python -m py_compile engine.py paper_engine.py scan_runner.py feed_builder.py momentum_guard.py market_health.py relative_strength.py health_report.py review_pack.py .github/scripts/run_cron.py
-+          python -m py_compile engine.py paper_engine.py scan_runner.py feed_builder.py momentum_guard.py market_health.py relative_strength.py health_report.py feature_study.py review_pack.py .github/scripts/run_cron.py
-           python test_feed_step1.py | tee /tmp/step1_test.log
-@@ -76,2 +76,3 @@ jobs:
-           GITHUB_TOKEN_EXPIRES: ${{ secrets.GITHUB_TOKEN_EXPIRES }}
-+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-         run: |
 --- paper_store.py (cooldown) ---
 fatal: invalid object name '450,530'.
 --- feed_builder.py (sort functions) ---
@@ -103,14 +89,14 @@ mobile_view.py:261:                with st.container(border=True):
 mobile_view.py:281:                with st.container(border=True):
 paper_store.py:597:        if p.startswith("order="):
 paper_store.py:599:    return "order=legacy"
-review/REVIEW_PACK.txt:112:CHANGELOG.md:6:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
-review/REVIEW_PACK.txt:113:app.py:82:        with st.container(border=True):
-review/REVIEW_PACK.txt:114:app.py:349:                with st.container(border=True):
-review/REVIEW_PACK.txt:115:app.py:427:                    with st.container(border=True):
-review/REVIEW_PACK.txt:116:feed_builder.py:335:            order_flag = f"order={order_tag}"
-review/REVIEW_PACK.txt:117:feed_builder.py:607:        & (flags_s.str.contains("order=fresh_v1", na=False))
-review/REVIEW_PACK.txt:118:mobile_view.py:112:            container_ctx = st.container(border=True)
-review/REVIEW_PACK.txt:119:mobile_view.py:209:                with st.container(border=True):
+review/REVIEW_PACK.txt:94:CHANGELOG.md:6:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
+review/REVIEW_PACK.txt:95:app.py:82:        with st.container(border=True):
+review/REVIEW_PACK.txt:96:app.py:349:                with st.container(border=True):
+review/REVIEW_PACK.txt:97:app.py:427:                    with st.container(border=True):
+review/REVIEW_PACK.txt:98:feed_builder.py:335:            order_flag = f"order={order_tag}"
+review/REVIEW_PACK.txt:99:feed_builder.py:607:        & (flags_s.str.contains("order=fresh_v1", na=False))
+review/REVIEW_PACK.txt:100:mobile_view.py:112:            container_ctx = st.container(border=True)
+review/REVIEW_PACK.txt:101:mobile_view.py:209:                with st.container(border=True):
 headless import streamlit: 0 hits (CLEAN)
 
 === 5. PY_COMPILE & TEST OUTPUT ===
