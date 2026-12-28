@@ -1,4 +1,5 @@
 === 1. GIT LOG SINCE 2026-12-23 ===
+213a74c chore: update review/REVIEW_PACK.txt [skip ci]
 7e3099d Update refresh_trades.yml
 b820f41 Update app.py
 7484f26 Update refresh_trades.yml
@@ -47,50 +48,32 @@ d66259f Update paper_store.py
 5c881a6 Update feed_builder.py
 
 === 2. GIT DIFF --STAT SINCE 2026-12-23 ===
-.github/scripts/run_cron.py          | 31 ++++++++---------
- .github/workflows/refresh_trades.yml | 67 +++++++++++++++++++++++++-----------
- app.py                               |  5 +++
- 3 files changed, 67 insertions(+), 36 deletions(-)
+.github/workflows/refresh_trades.yml |  67 ++++++++++++-----
+ app.py                               |   5 ++
+ review/REVIEW_PACK.txt               | 137 +++++++++++++++++++++++++++++++++++
+ 3 files changed, 189 insertions(+), 20 deletions(-)
 
 === 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
 --- engine.py (momentum eligibility) ---
 fatal: invalid object name '175,215'.
 --- .github/workflows/refresh_trades.yml ---
 diff --git a/.github/workflows/refresh_trades.yml b/.github/workflows/refresh_trades.yml
-index 594e895..0577f6a 100644
+index a33dbee..0577f6a 100644
 --- a/.github/workflows/refresh_trades.yml
 +++ b/.github/workflows/refresh_trades.yml
-@@ -5,4 +5,7 @@ on:
+@@ -32,3 +32,7 @@ jobs:
+           python -m pip install --upgrade pip
+-          pip install -r requirements.txt
++          if [ -f requirements-cron.txt ]; then
++            pip install -r requirements-cron.txt
++          else
++            pip install pandas numpy requests gspread google-auth
++          fi
  
-+permissions:
-+  contents: write
-+
- concurrency:
--  group: hourly-scan-and-refresh
-+  group: headless-cron-refresh-and-scan
-   cancel-in-progress: false
-@@ -10,5 +13,6 @@ concurrency:
- jobs:
--  scan-and-refresh:
-+  refresh-and-scan:
-     runs-on: ubuntu-latest
--    timeout-minutes: 10
-+    timeout-minutes: 5
-+
-     steps:
-@@ -16,2 +20,4 @@ jobs:
-         uses: actions/checkout@v4
-+        with:
-+          fetch-depth: 0
- 
-@@ -20,8 +26,13 @@ jobs:
-         with:
--          python-version: "3.14"
-+          python-version: "3.11"
-           cache: "pip"
--          cache-dependency-path: "requirements-actions.txt"
- 
--      - name: Install minimal dependencies
+@@ -58,2 +62,3 @@ jobs:
+         run: |
++          touch /tmp/step1_test.log
+           python -c 'from review_pack import build_review_pack; build_review_pack(open("/tmp/step1_test.log").read())'
 --- paper_store.py (cooldown) ---
 fatal: invalid object name '450,530'.
 --- feed_builder.py (sort functions) ---
@@ -112,14 +95,14 @@ mobile_view.py:261:                with st.container(border=True):
 mobile_view.py:281:                with st.container(border=True):
 paper_store.py:597:        if p.startswith("order="):
 paper_store.py:599:    return "order=legacy"
-review_pack.py:16:    text = re.sub(r"ghp_[A-Za-z0-9_]+", "[REDACTED_TOKEN]", text)
-review_pack.py:17:    text = re.sub(r"github_pat_[A-Za-z0-9_]+", "[REDACTED_TOKEN]", text)
-review_pack.py:47:    grep_secrets = _run_cmd(["git", "grep", "-n", "-E", "ghp_|github_pat_|PRIVATE KEY|order="]).strip()
-simple_view.py:78:        with st.container(border=True):
-test_feed_step1.py:131:        # Case 4: category_stats uses ONLY order=fresh_v1 rows (legacy feed rows without flag excluded)
-test_feed_step1.py:160:                "flags": "order=fresh_v1;feed_cat_watchlist;feed_rank_1"
-test_feed_step1.py:167:        print("PASS Case 4: category_stats includes only order=fresh_v1 rows and excludes legacy unflagged feed rows.")
-test_feed_step1.py:231:        assert "order=fresh_v1" in fresh_r6[0]["flags"] and "order=old" in old_r6[0]["flags"]
+review/REVIEW_PACK.txt:103:CHANGELOG.md:6:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
+review/REVIEW_PACK.txt:104:app.py:82:        with st.container(border=True):
+review/REVIEW_PACK.txt:105:app.py:349:                with st.container(border=True):
+review/REVIEW_PACK.txt:106:app.py:427:                    with st.container(border=True):
+review/REVIEW_PACK.txt:107:feed_builder.py:318:            order_flag = f"order={order_tag}"
+review/REVIEW_PACK.txt:108:feed_builder.py:583:        & (flags_s.str.contains("order=fresh_v1", na=False))
+review/REVIEW_PACK.txt:109:mobile_view.py:112:            container_ctx = st.container(border=True)
+review/REVIEW_PACK.txt:110:mobile_view.py:209:                with st.container(border=True):
 headless import streamlit: 0 hits (CLEAN)
 
 === 5. PY_COMPILE & TEST OUTPUT ===
