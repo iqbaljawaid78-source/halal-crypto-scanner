@@ -30,7 +30,11 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          if [ -f requirements-cron.txt ]; then
+            pip install -r requirements-cron.txt
+          else
+            pip install pandas numpy requests gspread google-auth
+          fi
 
       - name: Compile headless modules & run offline Step 1 tests
         run: |
@@ -56,6 +60,7 @@ jobs:
       - name: Build & Commit review/REVIEW_PACK.txt
         if: always()
         run: |
+          touch /tmp/step1_test.log
           python -c 'from review_pack import build_review_pack; build_review_pack(open("/tmp/step1_test.log").read())'
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@https://github.com"
