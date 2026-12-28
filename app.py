@@ -118,7 +118,6 @@ def clean_cell(val):
     if val is None or str(val).strip() in ("", "None", "nan", "NaN"):
         return "—"
     return str(val)
-
 with st.sidebar:
     st.markdown("### ◈ TERMINAL CONTROLS")
     if st.button("Sign Out", use_container_width=True):
@@ -163,9 +162,10 @@ with st.sidebar:
     if _cron_age_h is None:
         st.error("🔴 last cron scan: no cron scan recorded yet")
     elif _cron_age_h > 2.0:
-        st.error(f"🔴 last cron scan: {_cron_age_h:.1f} hours ago")
+        st.error(f"🔴 last cron scan: {_cron_age_h:.1f} h ago")
     else:
-        st.caption(f"⏱️ last cron scan: {_cron_age_h:.1f} hours ago")
+        st.caption(f"⏱️ last cron scan: {_cron_age_h:.1f} h ago")
+
 prev_btc_tier = ps.get_last_btc_tier()
 btc_safe, btc_tier, btc_status, btc_metrics, btc_1h_df = evaluate_btc_guard(exchange, previous_tier=prev_btc_tier)
 render_ticker(exchange, btc_status, target_t1_net, target_t2_net)
@@ -190,9 +190,22 @@ if ui_mode != "📱 Mobile":
     render_kpis(btc_status, target_t1_net, target_t2_net, capital, losses_today)
     st.write("")
 
-def _can_show_entries(item_dict, override_active):
-    return can_show_entries(item_dict, btc_safe, btc_tier, override_active)
+def _get_strong_rs_symbols():
+    out = set()
+    for item in (st.session_state.get("rs_results") or []):
+        if int(item.get("score", 0)) >= 4 and not item.get("flags"):
+            out.add(str(item.get("symbol", "")).strip().upper())
+    return out
 
+def _can_show_entries(item_dict, override_active):
+    if btc_tier == "TIER3_CRASH":
+        return False
+    if can_show_entries(item_dict, btc_safe, btc_tier, override_active):
+        return True
+    sym_u = str(item_dict.get("symbol", "")).strip().upper()
+    if btc_tier == "TIER1_MILD" and sym_u in _get_strong_rs_symbols():
+        return True
+    return False
 def _format_pro_sizing_line(item_dict):
     sz = calc_position_size(
         account_balance=st.session_state.ps_account_balance,
@@ -265,8 +278,8 @@ elif btc_tier == "TIER2_SEVERE":
     ov2 = st.checkbox("2) Confirm severe bearish risk (میں شدید مندی کے خطرے کی تصدیق کرتا ہوں)", key="global_override_btc_t2_2")
     override_btc = bool(ov1 and ov2)
 elif btc_tier == "TIER1_MILD":
-    st.warning("🟡 TIER 1 MILD BEARISH: بی ٹی سی ہلکا بیئرش ہے، انٹریز لاک ہیں۔")
-    override_btc = st.checkbox("Override Tier 1 Bearish Guard & show entry prices anyway", key="global_override_btc")
+    st.warning("🟡 TIER 1 MILD BEARISH: بی ٹی سی ہلکا بیئرش ہے — مضبوط BTC-Independent (RS >= 4/5) کوائنز کی انٹریز کھلی ہیں، باقی سیٹ اپس لاک ہیں۔")
+    override_btc = st.checkbox("Override Tier 1 Bearish Guard & show all entry prices", key="global_override_btc")
 
 if ui_mode == "📱 Mobile":
     if st.button(f"🔍 Scan ({exchange})", type="primary", use_container_width=True, key="mob_scan_btn") or auto_scan:
@@ -361,6 +374,7 @@ with tab_market:
             dead_list = st.session_state.get("last_dead", [])
             new_list = st.session_state.get("last_new_listing", [])
             failed_list = st.session_state.get("last_failed", [])
+            strong_rs_syms = _get_strong_rs_symbols()
 
             st.success(
                 f"Completed in {st.session_state.get('last_scan_sec', 0)}s — "
@@ -379,13 +393,20 @@ with tab_market:
                         ex_rows.append({"Coin": clean_cell(d.get('symbol')), "Type": "Failed", "Reason": clean_cell(d.get('dead_reason'))})
                     st.dataframe(pd.DataFrame(ex_rows), use_container_width=True, hide_index=True)
 
-            top_signals = [r for r in live_results if r['actionable'] and _can_show_entries(r, override_btc)][:10]
+            top_signals = [
+                r for r in live_results
+                if _can_show_entries(r, override_btc)
+                and (r['actionable'] or (btc_tier == "TIER1_MILD" and str(r.get('symbol', '')).upper() in strong_rs_syms))
+            ][:10]
             if top_signals:
                 st.markdown(f"#### ◈ Actionable OCO Setups (Top {len(top_signals)})")
                 for tp in top_signals:
                     sc = int(tp.get("score", 0))
+                    sym_u = str(tp.get("symbol", "")).upper()
                     if tp.get("is_momentum"):
                         disc = "🟡 ⚡ Momentum"
+                    elif sym_u in strong_rs_syms and not btc_safe:
+                        disc = f"🧭 RS Independent ({sc}/5)"
                     elif sc >= 5:
                         disc = "🟢 Optimal (5/5)"
                     elif sc == 4:
@@ -403,16 +424,18 @@ with tab_market:
                         c_d.metric("TP2 (T2)", clean_cell(fmt_price(tp['tp2'])), f"price +{tp['tp2_pct']:.2f}% | net +{tp['tp2_net']:.2f}%")
                         st.caption(_format_pro_sizing_line(tp))
                         st.caption(f"Est. Time: ~{tp['est_h']}h (Alt: ~{tp['est_hours_alt']}h)  |  {clean_cell(tp.get('note'))}")
-
             if auto_scan and run_clicked:
                 time.sleep(900)
                 st.rerun()
+
             liquid_results = [r for r in live_results if float(r.get('vol_ratio', 0) or 0) >= 1.0]
             low_vol_results = [r for r in live_results if float(r.get('vol_ratio', 0) or 0) < 1.0]
 
             rows = []
             for r in liquid_results:
-                allow_row = _can_show_entries(r, override_btc) and (r['score'] >= 3 or r.get('is_momentum'))
+                sym_u = str(r.get('symbol', '')).upper()
+                is_rs_indep = (btc_tier == "TIER1_MILD" and sym_u in strong_rs_syms)
+                allow_row = _can_show_entries(r, override_btc) and (r['score'] >= 3 or r.get('is_momentum') or is_rs_indep)
                 lock_msg = f"🔒 {btc_tier}" if not _can_show_entries(r, override_btc) else "— (<3/5)"
                 entry_txt = clean_cell(fmt_price(r.get('entry'))) if allow_row else lock_msg
                 sl_txt = f"{clean_cell(fmt_price(r.get('sl')))} (-{r.get('sl_pct', 0):.2f}%)" if allow_row else "—"
@@ -421,7 +444,7 @@ with tab_market:
 
                 if compact_view:
                     rows.append({
-                        "Coin": clean_cell(r.get('symbol')),
+                        "Coin": f"🧭 {clean_cell(r.get('symbol'))}" if is_rs_indep else clean_cell(r.get('symbol')),
                         "Score": f"{r.get('score', 0)}/5 ({r.get('score_pts', '—')})",
                         "Buy Entry": entry_txt,
                         "SL": sl_txt,
@@ -430,7 +453,7 @@ with tab_market:
                     })
                 else:
                     rows.append({
-                        "Coin & Tech Score": clean_cell(r.get('display')),
+                        "Coin & Tech Score": f"🧭 {clean_cell(r.get('display'))}" if is_rs_indep else clean_cell(r.get('display')),
                         "Tier & Trend (ADX)": clean_cell(r.get('cap')),
                         "Buy Entry": entry_txt,
                         "Stop-Loss (SL)": sl_txt,
@@ -504,3 +527,4 @@ with tab_tracker:
                      use_container_width=True, hide_index=True)
     else:
         st.info("ابھی کوئی آٹو یا کنٹرول سگنل ریکارڈ نہیں ہوا۔")
+
