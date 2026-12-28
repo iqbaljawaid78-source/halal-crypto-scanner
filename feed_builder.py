@@ -96,7 +96,6 @@ def _fetch_24h_tickers_headless(exchange_name):
         except Exception:
             return {}
     return {}
-
 def _enrich_mover_headless(row_dict, exchange_name="Binance"):
     try:
         import movers_enrich as _me
@@ -155,6 +154,7 @@ def t_critical_95(df):
     upper_k = min(k for k in keys if k > df)
     frac = (df - lower_k) / float(upper_k - lower_k)
     return round(_T_CRIT_95[lower_k] + frac * (_T_CRIT_95[upper_k] - _T_CRIT_95[lower_k]), 4)
+
 def get_category_order(btc_tier):
     t = str(btc_tier or "").strip().upper()
     if t == "TIER3_CRASH":
@@ -179,7 +179,6 @@ def round_sig_price(val, sig=6):
         return float(f"{v:.{sig}g}")
     except Exception:
         return val
-
 def _prep_1h_frame(df1h):
     if df1h is None or df1h.empty:
         return None
@@ -210,6 +209,43 @@ def _fresh_base_fail_reason(r):
         return "rsi_slope3<0"
     return ""
 
+def _wl_rsi_rank(x):
+    cfg = FRESH_V1_CONFIG
+    r15 = _fval(x.get("rsi_15m"), 99.0)
+    in_band = (cfg["WL_RSI15_IDEAL_LOW"] <= r15 <= cfg["WL_RSI15_IDEAL_HIGH"])
+    return (0 if in_band else 1, r15 if in_band else abs(r15 - 57.0))
+
+def _sort_fresh_momentum(items):
+    return sorted(items, key=lambda x: (
+        int(_fval(x.get("candles_since_rsi65_cross"), 999)),
+        _fval(x.get("ema20_dist_15m_pct"), 999.0),
+        -_fval(x.get("vol_ratio_1h"), 0.0),
+    ))
+
+def _sort_fresh_watchlist(items):
+    return sorted(items, key=lambda x: (
+        _fval(x.get("ema20_dist_15m_pct"), 999.0),
+        _wl_rsi_rank(x),
+        -_fval(str(x.get("score_pts", "0")).replace("pts", "").strip(), 0.0),
+    ))
+
+def _sort_fresh_rs(items):
+    return sorted(items, key=lambda x: -_fval(x.get("rs_6h_pct"), 0.0))
+
+def _sort_fresh_top_movers(items):
+    return sorted(items, key=lambda x: (
+        _fval(x.get("ema20_dist_15m_pct"), 999.0),
+        -_fval(x.get("vol_ratio_1h"), 0.0),
+    ))
+
+def _rank_pools_fresh_order_only(mom_pool, wl_pool, rs_pool, tm_pool):
+    return {
+        "momentum": _sort_fresh_momentum(mom_pool),
+        "watchlist": _sort_fresh_watchlist(wl_pool),
+        "rs": _sort_fresh_rs(rs_pool),
+        "top_movers": _sort_fresh_top_movers(tm_pool),
+    }
+
 def _rank_pools_fresh_v1(mom_pool, wl_pool, rs_pool, tm_pool):
     cfg = FRESH_V1_CONFIG
     drop_reasons = {"MOM": Counter(), "WATCH": Counter(), "RS": Counter(), "TOP": Counter()}
@@ -224,11 +260,6 @@ def _rank_pools_fresh_v1(mom_pool, wl_pool, rs_pool, tm_pool):
             drop_reasons["MOM"]["cross_candles>3"] += 1
             continue
         f_mom.append(r)
-    f_mom.sort(key=lambda x: (
-        int(_fval(x.get("candles_since_rsi65_cross"), 999)),
-        _fval(x.get("ema20_dist_15m_pct"), 999.0),
-        -_fval(x.get("vol_ratio_1h"), 0.0),
-    ))
 
     f_wl = []
     for r in wl_pool:
@@ -237,15 +268,6 @@ def _rank_pools_fresh_v1(mom_pool, wl_pool, rs_pool, tm_pool):
             drop_reasons["WATCH"][br] += 1
             continue
         f_wl.append(r)
-    def _wl_rsi_rank(x):
-        r15 = _fval(x.get("rsi_15m"), 99.0)
-        in_band = (cfg["WL_RSI15_IDEAL_LOW"] <= r15 <= cfg["WL_RSI15_IDEAL_HIGH"])
-        return (0 if in_band else 1, r15 if in_band else abs(r15 - 57.0))
-    f_wl.sort(key=lambda x: (
-        _fval(x.get("ema20_dist_15m_pct"), 999.0),
-        _wl_rsi_rank(x),
-        -_fval(str(x.get("score_pts", "0")).replace("pts", "").strip(), 0.0),
-    ))
 
     f_rs = []
     for r in rs_pool:
@@ -261,7 +283,6 @@ def _rank_pools_fresh_v1(mom_pool, wl_pool, rs_pool, tm_pool):
             drop_reasons["RS"]["rs6<0.5"] += 1
             continue
         f_rs.append(r)
-    f_rs.sort(key=lambda x: -_fval(x.get("rs_6h_pct"), 0.0))
 
     f_tm = []
     for r in tm_pool:
@@ -278,16 +299,12 @@ def _rank_pools_fresh_v1(mom_pool, wl_pool, rs_pool, tm_pool):
             drop_reasons["TOP"]["extended_or_fade"] += 1
             continue
         f_tm.append(r)
-    f_tm.sort(key=lambda x: (
-        _fval(x.get("ema20_dist_15m_pct"), 999.0),
-        -_fval(x.get("vol_ratio_1h"), 0.0),
-    ))
 
     return {
-        "momentum": f_mom,
-        "watchlist": f_wl,
-        "rs": f_rs,
-        "top_movers": f_tm,
+        "momentum": _sort_fresh_momentum(f_mom),
+        "watchlist": _sort_fresh_watchlist(f_wl),
+        "rs": _sort_fresh_rs(f_rs),
+        "top_movers": _sort_fresh_top_movers(f_tm),
     }, drop_reasons
 
 def _collect_order_rows(pools, cat_order, order_tag, bucket_top_name, bucket_rest_name, scan_id, scan_time_iso, tier_u):
@@ -332,6 +349,7 @@ def _collect_order_rows(pools, cat_order, order_tag, bucket_top_name, bucket_res
             out_rows.append(row_copy)
             seen_by_sym[sym_u] = row_copy
     return out_rows, written_by_cat, dup_by_cat
+
 def build_ranked_candidates(
     live_results,
     btc_1h_df,
@@ -475,18 +493,23 @@ def build_ranked_candidates(
         reverse=True,
     )
 
+
     old_pools = {
         "momentum": mom_pool,
         "watchlist": wl_pool,
         "rs": rs_pool,
         "top_movers": tm_pool,
     }
+    order_only_pools = _rank_pools_fresh_order_only(mom_pool, wl_pool, rs_pool, tm_pool)
     fresh_pools, drop_reasons = _rank_pools_fresh_v1(mom_pool, wl_pool, rs_pool, tm_pool)
     cat_to_key = {"momentum": "MOM", "watchlist": "WATCH", "rs": "RS", "top_movers": "TOP"}
     cat_order = get_category_order(tier_u)
 
     fresh_rows, fresh_written, fresh_dups = _collect_order_rows(
         fresh_pools, cat_order, "fresh_v1", "feed", "feed_rest", scan_id, scan_time_iso, tier_u
+    )
+    order_only_rows, _, _ = _collect_order_rows(
+        order_only_pools, cat_order, "fresh_order_only", "feed_order", "feed_order_rest", scan_id, scan_time_iso, tier_u
     )
     old_rows, _, _ = _collect_order_rows(
         old_pools, cat_order, "old", "feed_old", "feed_old_rest", scan_id, scan_time_iso, tier_u
@@ -504,7 +527,8 @@ def build_ranked_candidates(
         top_b_name, top_b_cnt = blockers.most_common(1)[0]
         funnel["top_blocker"] = f"{top_b_name} (removed {top_b_cnt} candidates)"
 
-    return fresh_rows + old_rows, funnel
+    return fresh_rows + order_only_rows + old_rows, funnel
+
 def _utc_6h_block(ts_str):
     try:
         dt = datetime.fromisoformat(str(ts_str).strip())
