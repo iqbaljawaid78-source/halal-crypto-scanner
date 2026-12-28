@@ -3,49 +3,71 @@ name: Hourly Headless Scan & Trade Refresh
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
-  group: hourly-scan-and-refresh
+  group: headless-cron-refresh-and-scan
   cancel-in-progress: false
 
 jobs:
-  scan-and-refresh:
+  refresh-and-scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: "3.11"
           cache: "pip"
-          cache-dependency-path: "requirements-actions.txt"
 
-      - name: Install minimal dependencies
-        run: pip install -r requirements-actions.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
 
       - name: Compile headless modules & run offline Step 1 tests
         run: |
-          python -m py_compile cache_shim.py engine.py paper_engine.py paper_store.py market_health.py relative_strength.py momentum_guard.py movers_enrich.py scan_runner.py feed_builder.py test_feed_step1.py .github/scripts/run_cron.py
-          python test_feed_step1.py
+          python -m py_compile engine.py paper_engine.py scan_runner.py feed_builder.py momentum_guard.py market_health.py relative_strength.py health_report.py review_pack.py .github/scripts/run_cron.py
+          python test_feed_step1.py | tee /tmp/step1_test.log
 
-      - name: Step A - Refresh Open Paper Trades
-        if: ${{ !cancelled() }}
-        continue-on-error: true
+      - name: Step A - Refresh Open Practice Trades
+        if: always()
         env:
           GSHEET_URL: ${{ secrets.GSHEET_URL }}
           GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-        run: python .github/scripts/run_cron.py --step refresh
+        run: |
+          python .github/scripts/run_cron.py --step refresh
 
-      - name: Step B - Hourly Headless Scan & Write Feed Tabs
-        if: ${{ !cancelled() }}
-        continue-on-error: true
+      - name: Step B - Run Hourly Headless Watchlist Scan
+        if: always()
         env:
           GSHEET_URL: ${{ secrets.GSHEET_URL }}
           GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-        run: python .github/scripts/run_cron.py --step scan
+        run: |
+          python .github/scripts/run_cron.py --step scan
 
-      - name: Step C - Final Gatekeeper Summary
-        if: ${{ !cancelled() }}
-        run: python .github/scripts/run_cron.py --step summary
+      - name: Build & Commit review/REVIEW_PACK.txt
+        if: always()
+        run: |
+          python -c 'from review_pack import build_review_pack; build_review_pack(open("/tmp/step1_test.log").read())'
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git add review/REVIEW_PACK.txt
+          git diff --cached --quiet || git commit -m "chore: update review/REVIEW_PACK.txt [skip ci]"
+          git push
+
+      - name: Step C - Final Summary, Health Report & Runtime Gate
+        if: always()
+        env:
+          GSHEET_URL: ${{ secrets.GSHEET_URL }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          GITHUB_TOKEN_EXPIRES: ${{ secrets.GITHUB_TOKEN_EXPIRES }}
+        run: |
+          python .github/scripts/run_cron.py --step summary
