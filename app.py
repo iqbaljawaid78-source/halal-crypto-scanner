@@ -542,3 +542,7 @@ with tab_tracker:
         from health_report import build_health_report
         st.code(build_health_report(), language="text")
 
+    with st.expander("🔬 Feature Study (CTRL + Shadow — 60% Fit / 40% Test)"):
+        if st.button("▶ Run Feature Study Now", key="run_feat_study_btn"):
+            from feature_study import build_feature_study_report
+            st.code(build_feature_study_report(), language="text")
