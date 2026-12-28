@@ -518,6 +518,9 @@ with tab_trade:
         render_signal_view(st.session_state.last_signals)
 
 with tab_tracker:
+        with st.expander("🩺 Health report"):
+        from health_report import build_health_report
+        st.code(build_health_report(), language="text")
     st.markdown("#### 📊 Signal Tracker (Auto, MOM, Shadow & Control)")
     if st.button("🔄 Audit Auto, Shadow & Control Signals Now", type="primary"):
         total_checked, all_errs = 0, []
