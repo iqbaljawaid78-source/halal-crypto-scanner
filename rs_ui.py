@@ -8,8 +8,20 @@ import paper_store as ps
 def _is_liquid_3h(symbol, exchange, h1_df=None):
     now = datetime.now(timezone.utc)
     if h1_df is not None and len(h1_df) >= 3:
-        if (now - h1_df.index[-1]) > timedelta(hours=3):
-            return False
+        try:
+            last_idx = h1_df.index[-1]
+            if isinstance(last_idx, pd.Timestamp):
+                last_dt = last_idx.tz_localize(timezone.utc) if last_idx.tzinfo is None else last_idx.tz_convert(timezone.utc)
+                if (now - last_dt) > timedelta(hours=3):
+                    return False
+            elif "open_time" in h1_df.columns:
+                raw_ts = float(h1_df["open_time"].iloc[-1])
+                sec_ts = raw_ts / 1000.0 if raw_ts > 1e11 else raw_ts
+                last_dt = datetime.fromtimestamp(sec_ts, tz=timezone.utc)
+                if (now - last_dt) > timedelta(hours=3):
+                    return False
+        except Exception:
+            pass
     try:
         _, code, c5 = _kline_req(symbol, exchange, "5m", None, 40)
         if code != 200 or len(c5) < 30:
