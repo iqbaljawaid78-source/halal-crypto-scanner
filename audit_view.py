@@ -84,7 +84,6 @@ def _calc_group_stats(sub_df):
         "Avg PnL %": f"{avg_pnl:+.2f}%",
         "Avg Hours": f"{avg_h:.1f}h" if pd.notnull(avg_h) else "—"
     }
-
 def render_audit(closed_df):
     if closed_df is None or closed_df.empty:
         st.info("ابھی کوئی بند شدہ ٹریڈ موجود نہیں ہے جس کا آڈٹ کیا جا سکے۔")
@@ -141,6 +140,7 @@ def render_audit(closed_df):
     if df.empty:
         st.warning(f"منتخب کردہ ورژن (`{ver_choice}`) اور دورانیے ({tf_choice}) میں کوئی بند ٹریڈ نہیں ملی۔")
         return
+
     strategy_df = df[~df["source"].astype(str).isin(["shadow", "CTRL", "feed", "feed_old", "feed_rest", "feed_old_rest"])].copy()
 
     st.markdown(f"##### 🏆 مجموعی خلاصہ — `{ver_choice}` (Excluding Shadow, CTRL & Feed Cohorts)")
@@ -223,8 +223,9 @@ def render_audit(closed_df):
     if cat_rows:
         st.dataframe(pd.DataFrame(cat_rows), use_container_width=True, hide_index=True)
 
+
     st.markdown("##### 🎯 Feed Top-N vs Rest vs CTRL")
-st.caption("package comparison: gates + order + exit rules; not selection skill")
+    st.caption("package comparison: gates + order + exit rules; not selection skill")
     feed_comp_groups = [
         ("🎯 Feed Top-N (source='feed', Ranks 1–3)", df[src_col == "feed"]),
         ("📋 Feed Rest (source='feed_rest', Ranks 4–6)", df[src_col == "feed_rest"]),
@@ -286,6 +287,7 @@ st.caption("package comparison: gates + order + exit rules; not selection skill"
         st.dataframe(pd.DataFrame(tier_rows), use_container_width=True, hide_index=True)
     else:
         st.caption("ابھی تک کسی BTC Tier کی بند ٹریڈ دستیاب نہیں۔")
+
     with st.expander("📈 Optional What-If Equity Curve (R-Multiple Simulation)"):
         wc1, wc2 = st.columns([2, 2])
         whatif_grp = wc1.selectbox(
