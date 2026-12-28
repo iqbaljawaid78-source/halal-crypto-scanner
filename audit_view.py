@@ -224,10 +224,12 @@ def render_audit(closed_df):
         st.dataframe(pd.DataFrame(cat_rows), use_container_width=True, hide_index=True)
 
 
-    st.markdown("##### 🎯 Feed Top-N vs Rest vs CTRL")
-    st.caption("package comparison: gates + order + exit rules; not selection skill")
+    st.markdown("##### 🎯 Feed A/B/C Arms: Fresh Gates+Order vs Fresh Order Only vs Old vs CTRL")
+    st.caption("feed_old vs feed_order = effect of ORDER only; feed_order vs feed = effect of GATES")
     feed_comp_groups = [
-        ("🎯 Feed Top-N (source='feed', Ranks 1–3)", df[src_col == "feed"]),
+        ("🎯 Feed Top-N [fresh_v1: Gates + Order] (source='feed')", df[src_col == "feed"]),
+        ("🧭 Feed Order Only [Old Gates + Fresh Order] (source='feed_order')", df[src_col == "feed_order"]),
+        ("🕰️ Feed Old [Old Gates + Old Order] (source='feed_old')", df[src_col == "feed_old"]),
         ("📋 Feed Rest (source='feed_rest', Ranks 4–6)", df[src_col == "feed_rest"]),
         ("🎲 CTRL (10 Random Baseline)", df[src_col == "CTRL"]),
     ]
@@ -239,10 +241,13 @@ def render_audit(closed_df):
         ("top_movers", "Top Movers"),
     ]:
         feed_comp_groups.append(
-            (f"  ↳ Feed Top-N: {cat_title}", df[(src_col == "feed") & (flags_col.str.contains(f"feed_cat_{cat_key}", na=False))])
+            (f"  ↳ Feed (Gates+Order): {cat_title}", df[(src_col == "feed") & (flags_col.str.contains(f"feed_cat_{cat_key}", na=False))])
         )
         feed_comp_groups.append(
-            (f"  ↳ Feed Rest: {cat_title}", df[(src_col == "feed_rest") & (flags_col.str.contains(f"feed_cat_{cat_key}", na=False))])
+            (f"  ↳ Feed Order Only: {cat_title}", df[(src_col == "feed_order") & (flags_col.str.contains(f"feed_cat_{cat_key}", na=False))])
+        )
+        feed_comp_groups.append(
+            (f"  ↳ Feed Old: {cat_title}", df[(src_col == "feed_old") & (flags_col.str.contains(f"feed_cat_{cat_key}", na=False))])
         )
 
     fc_rows = []
@@ -256,8 +261,7 @@ def render_audit(closed_df):
     if fc_rows:
         st.dataframe(pd.DataFrame(fc_rows), use_container_width=True, hide_index=True)
     else:
-        st.caption("ابھی تک Feed Top-N / Rest کی بند ٹریڈز دستیاب نہیں۔")
-
+        st.caption("ابھی تک Feed A/B/C بازوؤں کی بند ٹریڈز دستیاب نہیں۔")
     st.markdown("##### 🛡️ BTC Tier تقسیم (Actionable vs Shadow vs CTRL — with R-Multiples)")
     tier_col = df["btc_tier"].astype(str).str.upper().replace("", "UNKNOWN")
     tier_labels = [
