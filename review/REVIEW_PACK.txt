@@ -1,4 +1,5 @@
 === 1. GIT LOG SINCE 2026-12-23 ===
+7a6f69c chore: update review/REVIEW_PACK.txt [skip ci]
 1f10706 chore: update review/REVIEW_PACK.txt [skip ci]
 0cacd45 chore: update review/REVIEW_PACK.txt [skip ci]
 02ada7c chore: update review/REVIEW_PACK.txt [skip ci]
@@ -53,12 +54,10 @@ aa473a7 Update scan_runner.py
 744376a Update paper_store.py
 2aba6b0 Update engine.py
 0c3fc99 Update test_feed_step1.py
-4c8241d Update helpers.py
 
 === 2. GIT DIFF --STAT SINCE 2026-12-23 ===
-paper_store.py         | 38 ++++++++++++++++++------------
- review/REVIEW_PACK.txt | 63 ++++++++++++++++++++------------------------------
- 2 files changed, 48 insertions(+), 53 deletions(-)
+review/REVIEW_PACK.txt | 63 ++++++++++++++++++++------------------------------
+ 1 file changed, 25 insertions(+), 38 deletions(-)
 
 === 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
 --- engine.py (momentum eligibility) ---
