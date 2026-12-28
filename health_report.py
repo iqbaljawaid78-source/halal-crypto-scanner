@@ -1,6 +1,7 @@
 import os
 import json
 import hashlib
+import requests
 from datetime import datetime, timezone, date
 import pandas as pd
 import paper_store as ps
@@ -21,11 +22,12 @@ def _get_rules_snapshot():
         "MODEL_VERSION": getattr(engine, "MODEL_VERSION", "unknown"),
         "MOM_RSI_BAND": "62.0<=rsi15<=71.0",
         "MOM_VOL_15M_MIN": 2.0,
-        "MOM_ADX_1H_MIN": 22.0,
         "STD_VOL_15M_MIN": 1.2,
-        "BTC_BULLISH_RSI4H": 48.0,
-        "BTC_TIER2_RSI4H": 36.0,
-        "BTC_TIER3_DROP24H": -8.0,
+        "MOM_ADX_1H_MIN": 22.0,
+        "BULL_RSI4_MIN": "48.0(45.0_prev)",
+        "BULL_24H_MIN": "-1.5%(-2.0%_prev)",
+        "TIER2_SEVERE": "c4<e50_4&(24h<=-2.5%|rsi4<42.0)",
+        "TIER3_CRASH": "24h<=-6.0%|4h<=-3.5%|(c4<e50_4&rsi4<34.0)",
         "FRESH_ATR1H_MIN": FRESH_V1_CONFIG["ATR1H_MIN"],
         "FRESH_RSI15_MAX": FRESH_V1_CONFIG["RSI15_MAX"],
         "FRESH_EMA20_MAX": FRESH_V1_CONFIG["EMA20_DIST_15M_MAX"],
@@ -81,6 +83,29 @@ def _token_expiry_line():
     except Exception:
         return f"7. Token expires: {exp_s} (unparsed date)"
 
+def _fetch_red_runs_72h(now_dt):
+    repo = os.environ.get("GITHUB_REPOSITORY", "iqbaljawaid78-source/halal-crypto-scanner").strip()
+    tok = os.environ.get("GITHUB_TOKEN", "").strip()
+    headers = {"Accept": "application/vnd.github+json"}
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    try:
+        u = f"https://github.com{repo}/actions/workflows/refresh_trades.yml/runs?per_page=80"
+        r = requests.get(u, headers=headers, timeout=6)
+        if r.status_code != 200:
+            return f"http_{r.status_code}"
+        runs = r.json().get("workflow_runs", [])
+        red_c, tot_c = 0, 0
+        for run in runs:
+            ct = _parse_iso(run.get("created_at"))
+            if ct and (now_dt - ct).total_seconds() <= 259200:
+                if run.get("status") == "completed":
+                    tot_c += 1
+                    if run.get("conclusion") not in ("success", "skipped"):
+                        red_c += 1
+        return f"{red_c}/{tot_c}"
+    except Exception:
+        return "unavailable"
 def _history_dry_run_line():
     for cand in ("paper_trades_merged.csv", "review/paper_trades_merged.csv"):
         if os.path.exists(cand):
@@ -112,23 +137,25 @@ def build_health_report(runtime_meta=None):
                 gaps.append(f"{c_times[i-1].strftime('%d-%b %H:%M')}->{c_times[i].strftime('%H:%M')}({int(gm)}m)")
     last_age = f"{(now_dt - c_times[-1]).total_seconds()/60.0:.1f}m" if c_times else "none"
 
-    # 2. A/B arms (last 24 cron scans)
+    # 2. A/B arms (last 24 cron scans: feed vs feed_order vs feed_old)
     sids_24 = [str(x).strip() for x in cron_df.tail(24).get("scan_id", []) if str(x).strip()]
     sub24 = df[df["scan_id"].astype(str).str.strip().isin(set(sids_24))] if not df.empty else pd.DataFrame()
     ab_parts = []
     for ck, cl in [("momentum", "MOM"), ("watchlist", "WATCH"), ("rs", "RS"), ("top_movers", "TOP")]:
-        f_pos, f0_o_pos, f_rows, fo_rows = 0, 0, 0, 0
+        f_pos, f0_o_pos, f_rows, fo_ord_rows, fo_rows = 0, 0, 0, 0, 0
         for sid in sids_24:
             ss = sub24[sub24["scan_id"].astype(str).str.strip() == sid]
             fs = ss[(ss["source"] == "feed") & (ss["flags"].astype(str).str.contains(f"feed_cat_{ck}", na=False))]
+            fords = ss[(ss["source"] == "feed_order") & (ss["flags"].astype(str).str.contains(f"feed_cat_{ck}", na=False))]
             fos = ss[(ss["source"] == "feed_old") & (ss["flags"].astype(str).str.contains(f"feed_cat_{ck}", na=False))]
             f_rows += len(fs)
+            fo_ord_rows += len(fords)
             fo_rows += len(fos)
             if len(fs) > 0:
                 f_pos += 1
             elif len(fos) > 0:
                 f0_o_pos += 1
-        ab_parts.append(f"{cl}:f>0={f_pos},f0/o>0={f0_o_pos},rows={f_rows}/{fo_rows}")
+        ab_parts.append(f"{cl}:f>0={f_pos},f0/o>0={f0_o_pos},rows(f/ord/old)={f_rows}/{fo_ord_rows}/{fo_rows}")
 
     # 3. Column fill rate (last 100 rows)
     last100 = df.tail(100) if not df.empty else pd.DataFrame()
@@ -149,20 +176,30 @@ def build_health_report(runtime_meta=None):
     open_cnt = int((df["status"] == "OPEN").sum()) if not df.empty else 0
     rows_24h = sum(1 for x in df.get("opened_at", []) if (dt := _parse_iso(x)) and (now_dt - dt).total_seconds() <= 86400)
 
-    # 6. Errors & runtime
+    # 6. Errors & runtime (with measured API fail rate from last 24 cron scans)
     rm = runtime_meta or {}
     skip_inv = rm.get("skipped_invalid", 0)
-    fail_rate = rm.get("fail_rate", "n/a")
+    if "fail_rate" in rm and rm["fail_rate"] != "n/a":
+        fail_rate = rm["fail_rate"]
+    elif not cron_df.empty and "failed_count" in cron_df.columns and "scanned_count" in cron_df.columns:
+        c24 = cron_df.tail(24)
+        f_sum = pd.to_numeric(c24["failed_count"], errors="coerce").fillna(0).sum()
+        s_sum = pd.to_numeric(c24["scanned_count"], errors="coerce").fillna(0).sum()
+        tot_att = f_sum + s_sum
+        fail_rate = f"{(f_sum / tot_att * 100.0):.1f}% ({int(f_sum)}/{int(tot_att)} last 24)" if tot_att > 0 else "0.0%"
+    else:
+        fail_rate = "0.0%"
     slow_runs = rm.get("slow_runs_72h", 0)
-    red_runs = rm.get("red_runs_72h", "n/a")
+    red_runs = rm.get("red_runs_72h") or _fetch_red_runs_72h(now_dt)
 
     lines = [
         f"=== HEALTH REPORT ({now_dt.strftime('%Y-%m-%d %H:%M UTC')}) ===",
         f"1. Cron cadence: 24h={c_24}, 72h={c_72}, last_age={last_age}, gaps>90m({len(gaps)}): {', '.join(gaps[-4:]) or 'none'}",
         f"2. A/B (last {len(sids_24)} cron): " + " | ".join(ab_parts),
         f"3. Fill% (last 100): overall={fill_overall} | min_by_src={by_src_fill}",
-        f"4. RULES [hash={cur_h}, prev={prev_h}]: ver={snap['MODEL_VERSION']}, mom={snap['MOM_RSI_BAND']}, vol15>={snap['MOM_VOL_15M_MIN']}/{snap['STD_VOL_15M_MIN']}, adx>={snap['MOM_ADX_1H_MIN']}, tiers={snap['BTC_BULLISH_RSI4H']}/{snap['BTC_TIER2_RSI4H']}/{snap['BTC_TIER3_DROP24H']}",
-        f"   fresh_v1: atr>={snap['FRESH_ATR1H_MIN']}, rsi<={snap['FRESH_RSI15_MAX']}, ema<={snap['FRESH_EMA20_MAX']}, slp>={snap['FRESH_SLOPE3_MIN']}, cross<={snap['FRESH_MOM_CROSS']}, rs={snap['FRESH_RS24']}/6h>={snap['FRESH_RS6_MIN']}, tm={snap['FRESH_TM_CHG24']}, {snap['SL_TARGET']}",
+        f"4. RULES [hash={cur_h}, prev={prev_h}]: ver={snap['MODEL_VERSION']}, mom_rsi={snap['MOM_RSI_BAND']}, mom_vol15>={snap['MOM_VOL_15M_MIN']}, std_vol15>={snap['STD_VOL_15M_MIN']}, mom_adx1h>={snap['MOM_ADX_1H_MIN']}",
+        f"   btc_tiers: bull_rsi4>={snap['BULL_RSI4_MIN']}, bull_24h>{snap['BULL_24H_MIN']}, tier2={snap['TIER2_SEVERE']}, crash={snap['TIER3_CRASH']}",
+        f"   fresh_v1: atr1h>={snap['FRESH_ATR1H_MIN']}, rsi15<={snap['FRESH_RSI15_MAX']}, ema20<={snap['FRESH_EMA20_MAX']}, slope3>={snap['FRESH_SLOPE3_MIN']}, cross<={snap['FRESH_MOM_CROSS']}, rs24={snap['FRESH_RS24']}/rs6>={snap['FRESH_RS6_MIN']}, tm_chg24={snap['FRESH_TM_CHG24']}, {snap['SL_TARGET']}",
     ]
     if diffs:
         lines.append(f"   RULES CHANGED since last report: {', '.join(diffs)}")
