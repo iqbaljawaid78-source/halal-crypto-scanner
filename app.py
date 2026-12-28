@@ -230,6 +230,7 @@ def _format_pro_sizing_line(item_dict):
     )
 
 def _execute_watchlist_scan(override_used=False):
+    from feed_builder import _prep_1h_frame
     raw_list = [c.strip().upper() for c in coins_input.split(",") if c.strip()]
     with st.spinner(f"Scanning liquid Shariah pairs on {exchange}..."):
         out = run_watchlist_scan(
@@ -265,10 +266,15 @@ def _execute_watchlist_scan(override_used=False):
     }
 
     if live_results and btc_1h_df is not None and len(btc_1h_df) >= 61:
-        btc_closed = normalize_1h(btc_1h_df.iloc[:-1])
-        coin_frames = {r['symbol']: r['h1_closed'] for r in live_results if 'h1_closed' in r and len(r['h1_closed']) >= 60}
+        btc_closed = _prep_1h_frame(btc_1h_df.iloc[:-1])
+        coin_frames = {}
+        for r in live_results:
+            h1_raw = r.get("h1_closed")
+            if h1_raw is not None and len(h1_raw) >= 60:
+                norm_c = _prep_1h_frame(h1_raw)
+                if norm_c is not None and len(norm_c) >= 60:
+                    coin_frames[r["symbol"]] = norm_c
         st.session_state.rs_results = rs.scan(coin_frames, btc_closed)
-
 override_btc = False
 if btc_tier == "TIER3_CRASH":
     st.error("🔴 TIER 3 CRASH / LOCKED: شدید گراوٹ یا فیڈ بند ہونے کی وجہ سے تمام انٹریز مکمل بند ہیں (Override دستیاب نہیں)۔")
