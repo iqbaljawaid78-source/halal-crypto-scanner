@@ -81,14 +81,14 @@ def _log_scan_batches(
         )
         for fr in ranked_all:
             bucket = fr.get("feed_bucket", "feed")
-            if bucket in ("feed", "feed_old"):
+            if bucket in ("feed", "feed_order", "feed_old"):
                 batch_items.append((fr, bucket))
 
     batch_stats = {
         "logged_total": 0,
         "skipped_invalid": 0,
         "skipped_cooldown": 0,
-        "by_source": {"actionable": 0, "shadow": 0, "CTRL": 0, "feed": 0, "feed_old": 0, "feed_rest": 0},
+        "by_source": {"actionable": 0, "shadow": 0, "CTRL": 0, "feed": 0, "feed_order": 0, "feed_old": 0, "feed_rest": 0},
     }
     if batch_items:
         batch_stats = ps.add_trades_batch_detailed(
@@ -97,7 +97,6 @@ def _log_scan_batches(
     logged_count = batch_stats["logged_total"]
     skipped_invalid = batch_stats["skipped_invalid"]
     return actionable_list, logged_count, skipped_invalid, ranked_all, funnel, batch_stats
-
 def run_watchlist_scan(
     coins_list,
     exchange="Binance",
