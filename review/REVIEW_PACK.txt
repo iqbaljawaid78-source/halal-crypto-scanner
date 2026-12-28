@@ -1,4 +1,5 @@
 === 1. GIT LOG SINCE 2026-12-23 ===
+13ec7ae chore: update review/REVIEW_PACK.txt [skip ci]
 e7a1343 Update refresh_trades.yml
 0e08208 Update run_cron.py
 a05ca92 Update app.py
@@ -57,12 +58,12 @@ d66259f Update paper_store.py
 5c881a6 Update feed_builder.py
 
 === 2. GIT DIFF --STAT SINCE 2026-12-23 ===
-.github/scripts/run_cron.py          |  8 +++++
+.github/scripts/run_cron.py          |  8 ++++
  .github/workflows/refresh_trades.yml |  3 +-
- app.py                               |  4 +++
- audit_view.py                        | 18 ++++++-----
- health_report.py                     | 61 +++++++++++++++++++++++++++++-------
- 5 files changed, 74 insertions(+), 20 deletions(-)
+ app.py                               |  4 ++
+ audit_view.py                        | 18 ++++----
+ review/REVIEW_PACK.txt               | 79 ++++++++++++++++++++++++------------
+ 5 files changed, 77 insertions(+), 35 deletions(-)
 
 === 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
 --- engine.py (momentum eligibility) ---
@@ -120,14 +121,14 @@ mobile_view.py:261:                with st.container(border=True):
 mobile_view.py:281:                with st.container(border=True):
 paper_store.py:597:        if p.startswith("order="):
 paper_store.py:599:    return "order=legacy"
-review/REVIEW_PACK.txt:86:CHANGELOG.md:6:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
-review/REVIEW_PACK.txt:87:app.py:82:        with st.container(border=True):
-review/REVIEW_PACK.txt:88:app.py:349:                with st.container(border=True):
-review/REVIEW_PACK.txt:89:app.py:427:                    with st.container(border=True):
-review/REVIEW_PACK.txt:90:feed_builder.py:318:            order_flag = f"order={order_tag}"
-review/REVIEW_PACK.txt:91:feed_builder.py:583:        & (flags_s.str.contains("order=fresh_v1", na=False))
-review/REVIEW_PACK.txt:92:mobile_view.py:112:            container_ctx = st.container(border=True)
-review/REVIEW_PACK.txt:93:mobile_view.py:209:                with st.container(border=True):
+review/REVIEW_PACK.txt:111:CHANGELOG.md:6:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
+review/REVIEW_PACK.txt:112:app.py:82:        with st.container(border=True):
+review/REVIEW_PACK.txt:113:app.py:349:                with st.container(border=True):
+review/REVIEW_PACK.txt:114:app.py:427:                    with st.container(border=True):
+review/REVIEW_PACK.txt:115:feed_builder.py:335:            order_flag = f"order={order_tag}"
+review/REVIEW_PACK.txt:116:feed_builder.py:607:        & (flags_s.str.contains("order=fresh_v1", na=False))
+review/REVIEW_PACK.txt:117:mobile_view.py:112:            container_ctx = st.container(border=True)
+review/REVIEW_PACK.txt:118:mobile_view.py:209:                with st.container(border=True):
 headless import streamlit: 0 hits (CLEAN)
 
 === 5. PY_COMPILE & TEST OUTPUT ===
