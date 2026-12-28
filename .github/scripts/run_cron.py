@@ -256,6 +256,7 @@ def step_scan():
         return 1
 
 def step_summary():
+    from health_report import build_health_report
     st = _load_state()
     ref_ok = bool(st.get("refresh_ok", False))
     scn_ok = bool(st.get("scan_ok", False))
@@ -268,25 +269,23 @@ def step_summary():
         f"Step B (Headless Scan & Feed): {'PASS' if scn_ok else 'FAIL'} ({st.get('scan_reason', 'did not run')})",
         f"TOTAL SCRIPT RUNTIME: {tot_sec}s (est. script billed minutes: {billed_mins})",
     ]
+    print("\n".join(lines), flush=True)
+
+    try:
+        hr_text = build_health_report(runtime_meta={
+            "skipped_invalid": st.get("skipped_invalid", 0),
+            "fail_rate": st.get("fail_rate", "n/a"),
+        })
+        print("\n" + hr_text, flush=True)
+    except Exception as he:
+        print(f"Health report error: {he}", flush=True)
+
     if tot_sec > 120.0:
-        lines.append(f"ERROR: Runtime {tot_sec}s exceeded 120s (2-minute) limit.")
-        print("\n".join(lines), flush=True)
+        print(f"ERROR: Runtime {tot_sec}s exceeded 120s (2-minute) limit.", flush=True)
         return 1
     if not ref_ok or not scn_ok:
-        lines.append("ERROR: One or more independent steps failed. Marking workflow run RED.")
-        print("\n".join(lines), flush=True)
+        print("ERROR: One or more independent steps failed. Marking workflow run RED.", flush=True)
         return 1
-    lines.append("SUCCESS: All cron steps passed.")
-    print("\n".join(lines), flush=True)
+    print("SUCCESS: All cron steps passed.", flush=True)
     return 0
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--step", required=True, choices=["refresh", "scan", "summary"])
-    args = parser.parse_args()
-    if args.step == "refresh":
-        sys.exit(step_refresh())
-    elif args.step == "scan":
-        sys.exit(step_scan())
-    else:
-        sys.exit(step_summary())
