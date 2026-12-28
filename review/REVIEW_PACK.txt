@@ -1,0 +1,137 @@
+=== 1. GIT LOG SINCE 2026-12-23 ===
+7e3099d Update refresh_trades.yml
+b820f41 Update app.py
+7484f26 Update refresh_trades.yml
+c6f18ca Update app.py
+fc0dad5 Update run_cron.py
+b022bb4 Create review_pack.py
+5a1131f Create health_report.py
+e165be1 Update audit_view.py
+f70bba0 Update app.py
+10ac8a4 Update app.py
+2e97ee7 Update app.py
+0f07025 Update app.py
+cad684e Update run_cron.py
+8bcc85a Update feed_builder.py
+f5d6505 Update paper_store.py
+1819644 Update test_feed_step1.py
+06777e1 Update test_feed_step1.py
+dfb4014 Update run_cron.py
+e4dd50f Update audit_view.py
+21aa40f Update feed_builder.py
+33eeb66 Update audit_view.py
+11a79da Update test_feed_step1.py
+b004eeb Update test_feed_step1.py
+2125af6 Update CHANGELOG.md
+0f06fc2 Update test_feed_step1.py
+8ece82c Update run_cron.py
+d560fc9 Update paper_ui.py
+aa473a7 Update scan_runner.py
+7f2c9c8 Update feed_builder.py
+744376a Update paper_store.py
+2aba6b0 Update engine.py
+0c3fc99 Update test_feed_step1.py
+4c8241d Update helpers.py
+f42a682 Create import_history.yml
+3794884 Update test_feed_step1.py
+bbd7248 Update feed_builder.py
+b8b8dd7 Update refresh_trades.yml
+e4d6835 Update feed_builder.py
+c220feb Update test_feed_step1.py
+e1bfda0 Update CHANGELOG.md
+0d958ef Update refresh_trades.yml
+f2aef6a Update test_feed_step1.py
+b6136a7 Update run_cron.py
+a907302 Update scan_runner.py
+d66259f Update paper_store.py
+5c881a6 Update feed_builder.py
+
+=== 2. GIT DIFF --STAT SINCE 2026-12-23 ===
+.github/scripts/run_cron.py          | 31 ++++++++---------
+ .github/workflows/refresh_trades.yml | 67 +++++++++++++++++++++++++-----------
+ app.py                               |  5 +++
+ 3 files changed, 67 insertions(+), 36 deletions(-)
+
+=== 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
+--- engine.py (momentum eligibility) ---
+fatal: invalid object name '175,215'.
+--- .github/workflows/refresh_trades.yml ---
+diff --git a/.github/workflows/refresh_trades.yml b/.github/workflows/refresh_trades.yml
+index 594e895..0577f6a 100644
+--- a/.github/workflows/refresh_trades.yml
++++ b/.github/workflows/refresh_trades.yml
+@@ -5,4 +5,7 @@ on:
+ 
++permissions:
++  contents: write
++
+ concurrency:
+-  group: hourly-scan-and-refresh
++  group: headless-cron-refresh-and-scan
+   cancel-in-progress: false
+@@ -10,5 +13,6 @@ concurrency:
+ jobs:
+-  scan-and-refresh:
++  refresh-and-scan:
+     runs-on: ubuntu-latest
+-    timeout-minutes: 10
++    timeout-minutes: 5
++
+     steps:
+@@ -16,2 +20,4 @@ jobs:
+         uses: actions/checkout@v4
++        with:
++          fetch-depth: 0
+ 
+@@ -20,8 +26,13 @@ jobs:
+         with:
+-          python-version: "3.14"
++          python-version: "3.11"
+           cache: "pip"
+-          cache-dependency-path: "requirements-actions.txt"
+ 
+-      - name: Install minimal dependencies
+--- paper_store.py (cooldown) ---
+fatal: invalid object name '450,530'.
+--- feed_builder.py (sort functions) ---
+fatal: invalid object name '190,340'.
+--- scan_runner.py (sort) ---
+fatal: invalid object name '140,165'.
+
+=== 4. GREP: SECRETS / ORDER CODE / HEADLESS STREAMLIT ===
+secrets/order grep:
+CHANGELOG.md:6:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
+app.py:82:        with st.container(border=True):
+app.py:349:                with st.container(border=True):
+app.py:427:                    with st.container(border=True):
+feed_builder.py:318:            order_flag = f"order={order_tag}"
+feed_builder.py:583:        & (flags_s.str.contains("order=fresh_v1", na=False))
+mobile_view.py:112:            container_ctx = st.container(border=True)
+mobile_view.py:209:                with st.container(border=True):
+mobile_view.py:261:                with st.container(border=True):
+mobile_view.py:281:                with st.container(border=True):
+paper_store.py:597:        if p.startswith("order="):
+paper_store.py:599:    return "order=legacy"
+review_pack.py:16:    text = re.sub(r"ghp_[A-Za-z0-9_]+", "[REDACTED_TOKEN]", text)
+review_pack.py:17:    text = re.sub(r"github_pat_[A-Za-z0-9_]+", "[REDACTED_TOKEN]", text)
+review_pack.py:47:    grep_secrets = _run_cmd(["git", "grep", "-n", "-E", "ghp_|github_pat_|PRIVATE KEY|order="]).strip()
+simple_view.py:78:        with st.container(border=True):
+test_feed_step1.py:131:        # Case 4: category_stats uses ONLY order=fresh_v1 rows (legacy feed rows without flag excluded)
+test_feed_step1.py:160:                "flags": "order=fresh_v1;feed_cat_watchlist;feed_rank_1"
+test_feed_step1.py:167:        print("PASS Case 4: category_stats includes only order=fresh_v1 rows and excludes legacy unflagged feed rows.")
+test_feed_step1.py:231:        assert "order=fresh_v1" in fresh_r6[0]["flags"] and "order=old" in old_r6[0]["flags"]
+headless import streamlit: 0 hits (CLEAN)
+
+=== 5. PY_COMPILE & TEST OUTPUT ===
+py_compile: ALL OK
+test_output:
+REPRODUCED FAILING SHAPE: AttributeError: 'list' object has no attribute 'get'
+FIXED UNPACKING OUTPUT: top_rows=1, funnel_WATCH={'eligible': 1, 'passed': 1, 'written': 1, 'drop_reasons': {}}
+PASS Case 1: Synthetic candidates written (3 rows, coins=['SOL', 'AVAX', 'NEAR'], ranks=['1', '2', '3']).
+PASS Case 2: Empty feed wrote 0 rows and cleared previous rows.
+PASS Case 3: TIER3_CRASH produced 0 rows and cleared stale entries.
+PASS Case 4: category_stats includes only order=fresh_v1 rows and excludes legacy unflagged feed rows.
+PASS Case 5: RS wired on 1h candles (eligible=2, passed=1, written=['STRONG_RS']).
+PASS Case 6: A/B deduplicated rows verified (ترتیب: تازگی (تجرباتی): flags=order=fresh_v1;feed_cat_momentum;feed_rank_1;feed_cat_top_movers;feed_rank_1).
+PASS Case 7: All lists least-extended-first verified -> feed={'momentum': ['MOM_EARLY', 'MOM_LATE'], 'watchlist': ['WL_FRESH', 'WL_EXT'], 'rs': ['RS_FAST6', 'RS_SLOW6'], 'top_movers': ['TM_NEAR', 'TM_FAR']}, practice_mom=['MOM_EARLY', 'MOM_LATE'], building_mom=['RS_SLOW6', 'TM_FAR', 'WL_EXT']
+ALL STEP 1 SYNTHETIC TESTS PASSED.
