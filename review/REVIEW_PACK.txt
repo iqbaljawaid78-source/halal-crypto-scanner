@@ -1,4 +1,8 @@
 === 1. GIT LOG SINCE 2026-12-23 ===
+55c72a2 Update paper_store.py
+464f43b Update health_report.py
+910199f Update rs_ui.py
+1d9715b chore: update review/REVIEW_PACK.txt [skip ci]
 4deff89 chore: update review/REVIEW_PACK.txt [skip ci]
 03a2b3b chore: update review/REVIEW_PACK.txt [skip ci]
 0f60aef chore: update review/REVIEW_PACK.txt [skip ci]
@@ -50,20 +54,13 @@ f42a682 Create import_history.yml
 3794884 Update test_feed_step1.py
 bbd7248 Update feed_builder.py
 b8b8dd7 Update refresh_trades.yml
-e4d6835 Update feed_builder.py
-c220feb Update test_feed_step1.py
-e1bfda0 Update CHANGELOG.md
-0d958ef Update refresh_trades.yml
-f2aef6a Update test_feed_step1.py
-b6136a7 Update run_cron.py
-a907302 Update scan_runner.py
-d66259f Update paper_store.py
-5c881a6 Update feed_builder.py
 
 === 2. GIT DIFF --STAT SINCE 2026-12-23 ===
-.github/workflows/refresh_trades.yml |  3 +-
- review/REVIEW_PACK.txt               | 58 ++++++++++++++++--------------------
- 2 files changed, 28 insertions(+), 33 deletions(-)
+health_report.py       | 31 ++++++++++++++++++-------------
+ paper_store.py         | 38 +++++++++++++++++++++++---------------
+ review/REVIEW_PACK.txt | 40 +++++++++++++---------------------------
+ rs_ui.py               | 16 ++++++++++++++--
+ 4 files changed, 68 insertions(+), 57 deletions(-)
 
 === 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
 --- engine.py (momentum eligibility) ---
@@ -87,8 +84,6 @@ mobile_view.py:112:            container_ctx = st.container(border=True)
 mobile_view.py:209:                with st.container(border=True):
 mobile_view.py:261:                with st.container(border=True):
 mobile_view.py:281:                with st.container(border=True):
-paper_store.py:597:        if p.startswith("order="):
-paper_store.py:599:    return "order=legacy"
 review/REVIEW_PACK.txt:80:CHANGELOG.md:6:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
 review/REVIEW_PACK.txt:81:app.py:82:        with st.container(border=True):
 review/REVIEW_PACK.txt:82:app.py:349:                with st.container(border=True):
@@ -97,18 +92,12 @@ review/REVIEW_PACK.txt:84:feed_builder.py:335:            order_flag = f"order={
 review/REVIEW_PACK.txt:85:feed_builder.py:607:        & (flags_s.str.contains("order=fresh_v1", na=False))
 review/REVIEW_PACK.txt:86:mobile_view.py:112:            container_ctx = st.container(border=True)
 review/REVIEW_PACK.txt:87:mobile_view.py:209:                with st.container(border=True):
+review/REVIEW_PACK.txt:88:mobile_view.py:261:                with st.container(border=True):
+review/REVIEW_PACK.txt:89:mobile_view.py:281:                with st.container(border=True):
 headless import streamlit: 0 hits (CLEAN)
 
 === 5. PY_COMPILE & TEST OUTPUT ===
-py_compile: ALL OK
-test_output:
-REPRODUCED FAILING SHAPE: AttributeError: 'list' object has no attribute 'get'
-FIXED UNPACKING OUTPUT: top_rows=1, funnel_WATCH={'eligible': 1, 'passed': 1, 'written': 1, 'drop_reasons': {}}
-PASS Case 1: Synthetic candidates written (3 rows, coins=['SOL', 'AVAX', 'NEAR'], ranks=['1', '2', '3']).
-PASS Case 2: Empty feed wrote 0 rows and cleared previous rows.
-PASS Case 3: TIER3_CRASH produced 0 rows and cleared stale entries.
-PASS Case 4: category_stats includes only order=fresh_v1 rows and excludes legacy unflagged feed rows.
-PASS Case 5: RS wired on 1h candles (eligible=2, passed=1, written=['STRONG_RS']).
-PASS Case 6: A/B deduplicated rows verified (ترتیب: تازگی (تجرباتی): flags=order=fresh_v1;feed_cat_momentum;feed_rank_1;feed_cat_top_movers;feed_rank_1).
-PASS Case 7: All lists least-extended-first verified -> feed={'momentum': ['MOM_EARLY', 'MOM_LATE'], 'watchlist': ['WL_FRESH', 'WL_EXT'], 'rs': ['RS_FAST6', 'RS_SLOW6'], 'top_movers': ['TM_NEAR', 'TM_FAR']}, practice_mom=['MOM_EARLY', 'MOM_LATE'], building_mom=['RS_SLOW6', 'TM_FAR', 'WL_EXT']
-ALL STEP 1 SYNTHETIC TESTS PASSED.
+py_compile: paper_store.py:   File "paper_store.py", line 586
+    def _build_trade_row(sig, source, capital, fee_pct, override_used, scan_id, now_dt, row_id):
+    ^^^
+SyntaxError: invalid syntax
