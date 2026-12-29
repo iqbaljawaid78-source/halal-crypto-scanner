@@ -303,5 +303,15 @@ def step_summary():
         return 1
     print("SUCCESS: All cron steps passed.", flush=True)
     return 0
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--step", required=True, choices=["refresh", "scan", "summary"])
+    args = parser.parse_args()
+    if args.step == "refresh":
+        sys.exit(step_refresh())
+    elif args.step == "scan":
+        sys.exit(step_scan())
+    elif args.step == "summary":
+        sys.exit(step_summary())
 
 
