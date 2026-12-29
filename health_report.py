@@ -20,9 +20,14 @@ def _parse_iso(ts_str):
 def derive_rules_epoch(opened_at_str):
     dt = _parse_iso(opened_at_str)
     if dt is None:
+        return "v3c"
+    c_20 = datetime(2026, 12, 20, 0, 0, 0, tzinfo=timezone.utc)
+    c_22 = datetime(2026, 12, 22, 0, 0, 0, tzinfo=timezone.utc)
+    if dt < c_20:
+        return "v3a"
+    if dt < c_22:
         return "v3b"
-    cutoff = datetime(2026, 12, 20, 0, 0, 0, tzinfo=timezone.utc)
-    return "v3a" if dt < cutoff else "v3b"
+    return "v3c"
 
 def get_rules_snapshot():
     return {
@@ -145,6 +150,10 @@ def build_health_report(runtime_meta=None):
             gm = (c_times[i] - c_times[i - 1]).total_seconds() / 60.0
             if gm > 90.0:
                 gaps.append(f"{c_times[i-1].strftime('%d-%b %H:%M')}->{c_times[i].strftime('%H:%M')}({int(gm)}m)")
+    if c_times:
+        tail_gap_m = (now_dt - c_times[-1]).total_seconds() / 60.0
+        if tail_gap_m > 90.0:
+            gaps.append(f"{c_times[-1].strftime('%d-%b %H:%M')}->NOW({int(tail_gap_m)}m)")
     last_age = f"{(now_dt - c_times[-1]).total_seconds()/60.0:.1f}m" if c_times else "none"
 
     sids_24 = [str(x).strip() for x in cron_df.tail(24).get("scan_id", []) if str(x).strip()]
@@ -166,13 +175,19 @@ def build_health_report(runtime_meta=None):
                 f0_o_pos += 1
         ab_parts.append(f"{cl}:f>0={f_pos},f0/o>0={f0_o_pos},rows(f/ord/old)={f_rows}/{fo_ord_rows}/{fo_rows}")
 
-    last100 = df.tail(100) if not df.empty else pd.DataFrame()
     fcols = ["rsi_15m_slope3", "rsi_1h", "ema20_dist_15m_pct", "chg_24h_pct", "hi24_dist_pct", "candles_since_rsi65_cross", "vol_ratio_1h", "btc_tier"]
-    fill_overall = {c: round((last100[c].astype(str).str.strip() != "").mean() * 100) for c in fcols} if not last100.empty else {}
-    by_src_fill = {}
-    if not last100.empty:
-        for src, grp in last100.groupby("source"):
-            by_src_fill[str(src)] = round(min((grp[c].astype(str).str.strip() != "").mean() * 100 for c in fcols))
+    if not df.empty:
+        df["_ep"] = [derive_rules_epoch(x) for x in df["opened_at"]]
+        v3bc = df[df["_ep"].isin(["v3b", "v3c"])].copy()
+    else:
+        v3bc = pd.DataFrame()
+    fill_v3bc = {}
+    if not v3bc.empty:
+        for c in fcols:
+            non_emp = v3bc[v3bc[c].astype(str).str.strip() != ""]
+            pct_f = round(len(non_emp) / len(v3bc) * 100, 1)
+            first_t = str(non_emp["opened_at"].iloc[0])[:16] if not non_emp.empty else "never"
+            fill_v3bc[c] = f"{pct_f}%(1st:{first_t})"
 
     snap, cur_h, prev_h, diffs = _check_rules_hash()
 
@@ -201,8 +216,8 @@ def build_health_report(runtime_meta=None):
         f"=== HEALTH REPORT ({now_dt.strftime('%Y-%m-%d %H:%M UTC')}) ===",
         f"1. Cron cadence: 24h={c_24}, 72h={c_72}, last_age={last_age}, gaps>90m({len(gaps)}): {', '.join(gaps[-4:]) or 'none'}",
         f"2. A/B (last {len(sids_24)} cron): " + " | ".join(ab_parts),
-        f"3. Fill% (last 100): overall={fill_overall} | min_by_src={by_src_fill}",
-        f"4. RULES [hash={cur_h}, prev={prev_h}, epoch=v3b]: ver={snap['MODEL_VERSION']}, mom_rsi={snap['MOM_RSI_BAND']}, mom_vol15>={snap['MOM_VOL_15M_MIN']}, std_vol15>={snap['STD_VOL_15M_MIN']}, mom_adx1h>={snap['MOM_ADX_1H_MIN']}",
+        f"3. Fill% (all v3b+v3c={len(v3bc)}): {fill_v3bc}",
+        f"4. RULES [hash={cur_h}, prev={prev_h}, epoch=v3c]: ver={snap['MODEL_VERSION']}, mom_rsi={snap['MOM_RSI_BAND']}, mom_vol15>={snap['MOM_VOL_15M_MIN']}, std_vol15>=1.2, mom_adx1h>=22.0",
         f"   btc_tiers: bull_rsi4>={snap['BULL_RSI4_MIN']}, bull_24h>{snap['BULL_24H_MIN']}, tier2={snap['TIER2_SEVERE']}, crash={snap['TIER3_CRASH']}",
         f"   fresh_v1: atr1h>={snap['FRESH_ATR1H_MIN']}, rsi15<={snap['FRESH_RSI15_MAX']}, ema20<={snap['FRESH_EMA20_MAX']}, slope3>={snap['FRESH_SLOPE3_MIN']}, cross<={snap['FRESH_MOM_CROSS']}, rs24={snap['FRESH_RS24']}/rs6>={snap['FRESH_RS6_MIN']}, tm_chg24={snap['FRESH_TM_CHG24']}, {snap['SL_TARGET']}",
     ]
