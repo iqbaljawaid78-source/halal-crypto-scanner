@@ -695,7 +695,7 @@ def add_trades_batch_detailed(items, capital, fee_pct, override_used=False, scan
         for _, r in df.iterrows():
             sym = str(r.get("symbol", "")).strip()
             src = str(r.get("source", "")).strip()
-            otag = _extract_order_tag(r.get("flags", "")) if src in ("feed", "feed_order") else ""
+            otag = _extract_order_tag(r.get("flags", "")) if src in ("feed", "feed_order", "feed_room") else ""
             key = (sym, src, otag)
             info_str = f"source={src},{otag or 'none'},opened_at={r.get('opened_at', '')}"
             if str(r.get("status", "")).strip() == "OPEN":
@@ -711,7 +711,7 @@ def add_trades_batch_detailed(items, capital, fee_pct, override_used=False, scan
     for idx, (sig, source) in enumerate(items):
         sym = str(sig.get("symbol", "")).strip()
         src = str(source).strip()
-        otag = _extract_order_tag(sig.get("flags", "")) if src in ("feed", "feed_order") else ""
+        otag = _extract_order_tag(sig.get("flags", "")) if src in ("feed", "feed_order", "feed_room") else ""
         key = (sym, src, otag)
         if key in existing_open or key in recent_pairs:
             stats["skipped_cooldown"] += 1
