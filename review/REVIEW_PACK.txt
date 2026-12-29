@@ -1,4 +1,8 @@
 === 1. GIT LOG SINCE 2026-12-23 ===
+bea5f94 Update run_cron.py
+9506d1f Update health_report.py
+ceb0238 Update health_report.py
+ceca37f chore: update review/REVIEW_PACK.txt [skip ci]
 09ced02 Update feature_study.py
 20d5c43 Update health_report.py
 335c2f7 chore: update review/REVIEW_PACK.txt [skip ci]
@@ -103,16 +107,32 @@ f42a682 Create import_history.yml
 3794884 Update test_feed_step1.py
 
 === 2. GIT DIFF --STAT SINCE 2026-12-23 ===
-CHANGELOG.md           | 11 ++++++++++
- feature_study.py       |  1 -
- health_report.py       |  1 -
- review/REVIEW_PACK.txt | 58 ++++++++++++++++++++++++++++++++++++--------------
- scan_runner.py         |  2 +-
- 5 files changed, 54 insertions(+), 19 deletions(-)
+.github/scripts/run_cron.py | 10 ++++++++++
+ feature_study.py            |  1 -
+ health_report.py            |  3 ++-
+ review/REVIEW_PACK.txt      | 37 +++++++++++++------------------------
+ 4 files changed, 25 insertions(+), 26 deletions(-)
 
 === 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
 --- engine.py (momentum eligibility) ---
 fatal: invalid object name '175,215'.
+--- .github/scripts/run_cron.py ---
+diff --git a/.github/scripts/run_cron.py b/.github/scripts/run_cron.py
+index ed1f5c4..ed2ca55 100644
+--- a/.github/scripts/run_cron.py
++++ b/.github/scripts/run_cron.py
+@@ -305,2 +305,12 @@ def step_summary():
+     return 0
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser()
++    parser.add_argument("--step", required=True, choices=["refresh", "scan", "summary"])
++    args = parser.parse_args()
++    if args.step == "refresh":
++        sys.exit(step_refresh())
++    elif args.step == "scan":
++        sys.exit(step_scan())
++    elif args.step == "summary":
++        sys.exit(step_summary())
 --- paper_store.py (cooldown) ---
 fatal: invalid object name '450,530'.
 --- feed_builder.py (sort functions) ---
@@ -138,10 +158,10 @@ mobile_view.py:261:                with st.container(border=True):
 mobile_view.py:281:                with st.container(border=True):
 paper_store.py:596:        if p.startswith("order="):
 paper_store.py:598:    return "order=legacy"
-review/REVIEW_PACK.txt:136:CHANGELOG.md:1:## 2026-12-29 — Experimental Arm `feed_room` (`order=room_v1`), Apps Script Watchdog & Rules Epoch `v3c`
-review/REVIEW_PACK.txt:137:CHANGELOG.md:2:- **New Experimental Arm `feed_room` (`order=room_v1`) Registered & Frozen (2026-12-29):**
-review/REVIEW_PACK.txt:138:CHANGELOG.md:5:  - Ordering & Logging: sorted by `hi24_dist_pct` desc, then `atr1h_pct` desc; up to 5 per scan, `source="feed_room"`, `flags="order=room_v1;room_rank_X"`, 4h cooldown per `(symbol, source, order_tag)`, deduplicated per scan.
-review/REVIEW_PACK.txt:139:CHANGELOG.md:17:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
+review/REVIEW_PACK.txt:125:CHANGELOG.md:1:## 2026-12-29 — Experimental Arm `feed_room` (`order=room_v1`), Apps Script Watchdog & Rules Epoch `v3c`
+review/REVIEW_PACK.txt:126:CHANGELOG.md:2:- **New Experimental Arm `feed_room` (`order=room_v1`) Registered & Frozen (2026-12-29):**
+review/REVIEW_PACK.txt:127:CHANGELOG.md:5:  - Ordering & Logging: sorted by `hi24_dist_pct` desc, then `atr1h_pct` desc; up to 5 per scan, `source="feed_room"`, `flags="order=room_v1;room_rank_X"`, 4h cooldown per `(symbol, source, order_tag)`, deduplicated per scan.
+review/REVIEW_PACK.txt:128:CHANGELOG.md:17:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
 headless import streamlit: 0 hits (CLEAN)
 
 === 5. PY_COMPILE & TEST OUTPUT ===
