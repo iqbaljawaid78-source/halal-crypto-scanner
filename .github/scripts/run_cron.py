@@ -260,15 +260,18 @@ def step_summary():
     st = _load_state()
     ref_ok = bool(st.get("refresh_ok", False))
     scn_ok = bool(st.get("scan_ok", False))
+    scn_reason = str(st.get("scan_reason", "did not run"))
     tot_sec = round(float(st.get("refresh_sec", 0.0)) + float(st.get("scan_sec", 0.0)), 2)
     billed_mins = max(1, math.ceil(tot_sec / 60.0))
 
     lines = [
         "========== CRON FINAL SUMMARY ==========",
         f"Step A (Refresh Open Trades): {'PASS' if ref_ok else 'FAIL'} ({st.get('refresh_reason', 'did not run')})",
-        f"Step B (Headless Scan & Feed): {'PASS' if scn_ok else 'FAIL'} ({st.get('scan_reason', 'did not run')})",
+        f"Step B (Headless Scan & Feed): {'PASS' if scn_ok else 'FAIL'} ({scn_reason})",
         f"TOTAL SCRIPT RUNTIME: {tot_sec}s (est. script billed minutes: {billed_mins})",
     ]
+    if "skip" in scn_reason.lower():
+        lines.append(f"SKIP REASON LOGGED: {scn_reason}")
     print("\n".join(lines), flush=True)
 
     try:
@@ -286,6 +289,11 @@ def step_summary():
             print("\n" + build_feature_study_report(), flush=True)
         except Exception as fse:
             print(f"Feature study error: {fse}", flush=True)
+
+    age_h = ps.get_last_cron_scan_age_hours(force_refresh=True)
+    if age_h is not None and age_h > 3.0:
+        print(f"ERROR: Stale cron scan ({age_h:.1f}h > 3.0h) after skip/failure. Marking workflow RED for GitHub email alert.", flush=True)
+        return 1
 
     if tot_sec > 120.0:
         print(f"ERROR: Runtime {tot_sec}s exceeded 120s (2-minute) limit.", flush=True)
