@@ -32,6 +32,7 @@ def derive_rules_epoch(opened_at_str):
 def get_rules_snapshot():
     return {
         "MODEL_VERSION": getattr(engine, "MODEL_VERSION", "unknown"),
+        "BTC_TIER_PROFILE": getattr(engine, "BTC_TIER_PROFILE", "live"),
         "MOM_RSI_BAND": "62.0<=rsi15<=71.0",
         "MOM_VOL_15M_MIN": 2.0,
         "STD_VOL_15M_MIN": 1.2,
@@ -142,8 +143,13 @@ def build_health_report(runtime_meta=None):
 
     cron_df = sdf[sdf["scan_source"].astype(str).str.strip().str.lower() == "cron"].copy() if (not sdf.empty and "scan_source" in sdf.columns) else pd.DataFrame()
     c_times = sorted([dt for dt in (_parse_iso(x) for x in cron_df.get("time", [])) if dt is not None])
+    c_72_list = [t for t in c_times if (now_dt - t).total_seconds() <= 259200]
     c_24 = sum(1 for t in c_times if (now_dt - t).total_seconds() <= 86400)
-    c_72 = sum(1 for t in c_times if (now_dt - t).total_seconds() <= 259200)
+    c_72 = len(c_72_list)
+    first_72 = c_72_list[0].strftime("%Y-%m-%d %H:%M") if c_72_list else "none"
+    last_72 = c_72_list[-1].strftime("%Y-%m-%d %H:%M") if c_72_list else "none"
+    consec_missed = int((now_dt - c_times[-1]).total_seconds() // 3600) if c_times else 24
+
     gaps = []
     for i in range(1, len(c_times)):
         if c_times[i] >= now_dt - pd.Timedelta(hours=72):
@@ -214,10 +220,10 @@ def build_health_report(runtime_meta=None):
 
     lines = [
         f"=== HEALTH REPORT ({now_dt.strftime('%Y-%m-%d %H:%M UTC')}) ===",
-        f"1. Cron cadence: 24h={c_24}, 72h={c_72}, last_age={last_age}, gaps>90m({len(gaps)}): {', '.join(gaps[-4:]) or 'none'}",
+        f"1. Cadence: expected scans in 24 h = 24, actual = {c_24}, consecutive missed hours = {consec_missed} | 72h={c_72} ({first_72} .. {last_72}), last_age={last_age}, gaps>90m({len(gaps)}): {', '.join(gaps[-4:]) or 'none'}",
         f"2. A/B (last {len(sids_24)} cron): " + " | ".join(ab_parts),
         f"3. Fill% (all v3b+v3c={len(v3bc)}): {fill_v3bc}",
-        f"4. RULES [hash={cur_h}, prev={prev_h}, epoch=v3c]: ver={snap['MODEL_VERSION']}, mom_rsi={snap['MOM_RSI_BAND']}, mom_vol15>={snap['MOM_VOL_15M_MIN']}, std_vol15>=1.2, mom_adx1h>=22.0",
+        f"4. RULES [hash={cur_h}, prev={prev_h}, epoch=v3c, profile={snap['BTC_TIER_PROFILE']}]: ver={snap['MODEL_VERSION']}, mom_rsi={snap['MOM_RSI_BAND']}, mom_vol15>={snap['MOM_VOL_15M_MIN']}, std_vol15>=1.2, mom_adx1h>=22.0",
         f"   btc_tiers: bull_rsi4>={snap['BULL_RSI4_MIN']}, bull_24h>{snap['BULL_24H_MIN']}, tier2={snap['TIER2_SEVERE']}, crash={snap['TIER3_CRASH']}",
         f"   fresh_v1: atr1h>={snap['FRESH_ATR1H_MIN']}, rsi15<={snap['FRESH_RSI15_MAX']}, ema20<={snap['FRESH_EMA20_MAX']}, slope3>={snap['FRESH_SLOPE3_MIN']}, cross<={snap['FRESH_MOM_CROSS']}, rs24={snap['FRESH_RS24']}/rs6>={snap['FRESH_RS6_MIN']}, tm_chg24={snap['FRESH_TM_CHG24']}, {snap['SL_TARGET']}",
     ]
