@@ -88,7 +88,7 @@ def _log_scan_batches(
         "logged_total": 0,
         "skipped_invalid": 0,
         "skipped_cooldown": 0,
-        "by_source": {"actionable": 0, "shadow": 0, "CTRL": 0, "feed": 0, "feed_order": 0, "feed_old": 0, "feed_room": 0, "feed_rest": 0,
+        "by_source": {"actionable": 0, "shadow": 0, "CTRL": 0, "feed": 0, "feed_order": 0, "feed_old": 0, "feed_room": 0, "feed_rest": 0},
     }
     if batch_items:
         batch_stats = ps.add_trades_batch_detailed(
