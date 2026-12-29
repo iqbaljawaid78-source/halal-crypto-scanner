@@ -1,4 +1,5 @@
 === 1. GIT LOG SINCE 2026-12-23 ===
+3dff619 chore: update review/REVIEW_PACK.txt [skip ci]
 40ea928 chore: update review/REVIEW_PACK.txt [skip ci]
 13690ed chore: update review/REVIEW_PACK.txt [skip ci]
 c457633 chore: update review/REVIEW_PACK.txt [skip ci]
@@ -116,10 +117,9 @@ aa473a7 Update scan_runner.py
 0c3fc99 Update test_feed_step1.py
 
 === 2. GIT DIFF --STAT SINCE 2026-12-23 ===
-learner_portal.py      | 146 +++++++++++++++++++---
- review/REVIEW_PACK.txt |  43 +++----
- spot_sim.py            | 330 +++++++++++++++++++++++++++++++++++++++++++++++++
- 3 files changed, 475 insertions(+), 44 deletions(-)
+learner_portal.py      | 146 +++++++++++++++++++++++++++++++++++++++++++------
+ review/REVIEW_PACK.txt |  44 ++++++---------
+ 2 files changed, 146 insertions(+), 44 deletions(-)
 
 === 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
 --- engine.py (momentum eligibility) ---
@@ -149,10 +149,10 @@ mobile_view.py:261:                with st.container(border=True):
 mobile_view.py:281:                with st.container(border=True):
 paper_store.py:596:        if p.startswith("order="):
 paper_store.py:598:    return "order=legacy"
-review/REVIEW_PACK.txt:135:CHANGELOG.md:1:## 2026-12-29 — Experimental Arm `feed_room` (`order=room_v1`), Apps Script Watchdog & Rules Epoch `v3c`
-review/REVIEW_PACK.txt:136:CHANGELOG.md:2:- **New Experimental Arm `feed_room` (`order=room_v1`) Registered & Frozen (2026-12-29):**
-review/REVIEW_PACK.txt:137:CHANGELOG.md:5:  - Ordering & Logging: sorted by `hi24_dist_pct` desc, then `atr1h_pct` desc; up to 5 per scan, `source="feed_room"`, `flags="order=room_v1;room_rank_X"`, 4h cooldown per `(symbol, source, order_tag)`, deduplicated per scan.
-review/REVIEW_PACK.txt:138:CHANGELOG.md:17:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
+review/REVIEW_PACK.txt:136:CHANGELOG.md:1:## 2026-12-29 — Experimental Arm `feed_room` (`order=room_v1`), Apps Script Watchdog & Rules Epoch `v3c`
+review/REVIEW_PACK.txt:137:CHANGELOG.md:2:- **New Experimental Arm `feed_room` (`order=room_v1`) Registered & Frozen (2026-12-29):**
+review/REVIEW_PACK.txt:138:CHANGELOG.md:5:  - Ordering & Logging: sorted by `hi24_dist_pct` desc, then `atr1h_pct` desc; up to 5 per scan, `source="feed_room"`, `flags="order=room_v1;room_rank_X"`, 4h cooldown per `(symbol, source, order_tag)`, deduplicated per scan.
+review/REVIEW_PACK.txt:139:CHANGELOG.md:17:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
 headless import streamlit: 0 hits (CLEAN)
 
 === 5. PY_COMPILE & TEST OUTPUT ===
