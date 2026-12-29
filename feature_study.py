@@ -32,9 +32,14 @@ def _parse_iso_dt(ts_str):
 def derive_rules_epoch(opened_at_str):
     dt = _parse_iso_dt(opened_at_str)
     if dt is None:
+        return "v3c"
+    c_20 = datetime(2026, 12, 20, 0, 0, 0, tzinfo=timezone.utc)
+    c_22 = datetime(2026, 12, 22, 0, 0, 0, tzinfo=timezone.utc)
+    if dt < c_20:
+        return "v3a"
+    if dt < c_22:
         return "v3b"
-    cutoff = datetime(2026, 12, 20, 0, 0, 0, tzinfo=timezone.utc)
-    return "v3a" if dt < cutoff else "v3b"
+    return "v3c"
 
 def get_current_rules_hash():
     snap = {
@@ -60,6 +65,12 @@ def get_current_rules_hash():
     }
     return hashlib.sha256(json.dumps(snap, sort_keys=True).encode("utf-8")).hexdigest()[:12]
 
+def _utc_1h_block(ts_str):
+    dt = _parse_iso_dt(ts_str)
+    if dt is None:
+        return ""
+    return dt.strftime("%Y-%m-%d_%H")
+
 def _utc_6h_block(ts_str):
     dt = _parse_iso_dt(ts_str)
     if dt is None:
@@ -82,35 +93,18 @@ def _spearman_corr(x_s, y_s):
         return None
     return float(rx.corr(ry))
 
-def _prepare_ctrl_shadow_df():
-    df = ps.load()
-    if df is None or df.empty:
-        return pd.DataFrame(), "v3b", ""
-    cur_hash = get_current_rules_hash()
-    df["_epoch"] = [derive_rules_epoch(x) for x in df["opened_at"]]
-    sub = df[
-        (df["source"].astype(str).isin(["CTRL", "shadow"]))
-        & (df["status"].astype(str).isin(["TP", "BE", "SL", "EXPIRED"]))
-        & (df["_epoch"] == "v3b")
-    ].copy()
-    if "rules_hash" in sub.columns:
-        non_empty_h = sub[sub["rules_hash"].astype(str).str.strip() != ""]
-        if len(non_empty_h) >= 30:
-            sub = non_empty_h[non_empty_h["rules_hash"].astype(str).str.strip() == cur_hash].copy()
-    if sub.empty:
-        return sub, "v3b", cur_hash
-
-    entry = pd.to_numeric(sub["entry"], errors="coerce")
-    sl = pd.to_numeric(sub["sl"], errors="coerce")
-    fee = pd.to_numeric(sub["fee_pct"], errors="coerce").fillna(0.0)
-    t1_pnl = pd.to_numeric(sub["t1_pnl_pct"], errors="coerce")
-
+def _attach_r(df_in):
+    out = df_in.copy()
+    entry = pd.to_numeric(out["entry"], errors="coerce")
+    sl = pd.to_numeric(out["sl"], errors="coerce")
+    fee = pd.to_numeric(out["fee_pct"], errors="coerce").fillna(0.0)
+    t1_pnl = pd.to_numeric(out["t1_pnl_pct"], errors="coerce")
     denom = ((entry - sl) / entry) * 100.0 + fee
     valid_d = denom.where(denom > 0.0, np.nan)
-    sub["_r1"] = t1_pnl / valid_d
-    sub["_block"] = [_utc_6h_block(x) for x in sub["opened_at"]]
-    sub = sub.sort_values("opened_at").reset_index(drop=True)
-    return sub, "v3b", cur_hash
+    out["_r1"] = t1_pnl / valid_d
+    out["_b6"] = [_utc_6h_block(x) for x in out["opened_at"]]
+    out["_b1"] = [_utc_1h_block(x) for x in out["opened_at"]]
+    return out
 def _eval_slice(sl_df):
     n_rows = int(len(sl_df))
     if n_rows == 0:
@@ -120,11 +114,10 @@ def _eval_slice(sl_df):
     sl_c = int((t1_st == "SL").sum())
     res_d = tp_c + sl_c
     win_pct = f"{(tp_c / res_d * 100.0):.1f}%" if res_d > 0 else "n/a"
-
-    valid = sl_df[(sl_df["_block"] != "") & (sl_df["_r1"].notnull())]
+    valid = sl_df[(sl_df["_b6"] != "") & (sl_df["_r1"].notnull())]
     if valid.empty:
         return n_rows, 0, win_pct, "n/a", "n/a"
-    blk_means = [float(g["_r1"].mean()) for _, g in valid.groupby("_block")]
+    blk_means = [float(g["_r1"].mean()) for _, g in valid.groupby("_b6")]
     n_blk = len(blk_means)
     avg_r = float(np.mean(blk_means))
     if n_blk >= 2:
@@ -135,88 +128,87 @@ def _eval_slice(sl_df):
         ci_s = "insuff"
     return n_rows, n_blk, win_pct, f"{avg_r:+.2f}R", ci_s
 
-def _fresh_v1_gate_mask(df_in):
-    cfg = FRESH_V1_CONFIG
-    atr = _num_series(df_in, "atr1h_pct")
-    rsi = _num_series(df_in, "rsi_15m")
-    ema = _num_series(df_in, "ema20_dist_15m_pct")
-    slp = _num_series(df_in, "rsi_15m_slope3")
-    return (
-        (atr >= cfg["ATR1H_MIN"])
-        & (rsi <= cfg["RSI15_MAX"])
-        & (ema <= cfg["EMA20_DIST_15M_MAX"])
-        & (slp >= cfg["RSI15_SLOPE3_MIN"])
-    )
+def _chosen_vs_random_lines(closed_v3c):
+    ctrl = closed_v3c[(closed_v3c["source"] == "CTRL") & (closed_v3c["_b1"] != "") & (closed_v3c["_r1"].notnull())]
+    ctrl_by_h = {h: float(g["_r1"].mean()) for h, g in ctrl.groupby("_b1")}
+    out = [f"--- MODEL-CHOSEN vs RANDOM (same 1h block, epoch=v3c, CTRL hours={len(ctrl_by_h)}) ---"]
+    for arm_src, arm_lbl in [("feed", "feed(fresh)"), ("feed_order", "feed_order"), ("feed_old", "feed_old")]:
+        arm = closed_v3c[(closed_v3c["source"] == arm_src) & (closed_v3c["_b1"] != "") & (closed_v3c["_r1"].notnull())]
+        hrs_cov = int(arm["_b1"].nunique())
+        diffs, arm_r, ctrl_r = [], [], []
+        for h, g in arm.groupby("_b1"):
+            if h in ctrl_by_h:
+                ar = float(g["_r1"].mean())
+                cr = ctrl_by_h[h]
+                diffs.append(ar - cr)
+                arm_r.append(ar)
+                ctrl_r.append(cr)
+        n_m = len(diffs)
+        if n_m >= 2:
+            m_ex = float(np.mean(diffs))
+            sd = float(np.std(diffs, ddof=1))
+            ci = t_critical_95(n_m - 1) * (sd / math.sqrt(n_m))
+            out.append(f"{arm_lbl}: hrs={hrs_cov}, matched_1h={n_m}, armR={np.mean(arm_r):+.2f}R, ctrlR={np.mean(ctrl_r):+.2f}R, excess={m_ex:+.2f}R [{m_ex-ci:+.2f},{m_ex+ci:+.2f}]")
+        elif n_m == 1:
+            out.append(f"{arm_lbl}: hrs={hrs_cov}, matched_1h=1, armR={arm_r[0]:+.2f}R, ctrlR={ctrl_r[0]:+.2f}R, excess={diffs[0]:+.2f}R [insuff]")
+        else:
+            out.append(f"{arm_lbl}: hrs={hrs_cov}, matched_1h=0 (no closed rows yet)")
+    return out
 
 def build_feature_study_report():
-    sub, epoch_lbl, cur_hash = _prepare_ctrl_shadow_df()
+    df = ps.load()
+    if df is None or df.empty:
+        return "=== FEATURE STUDY ===\nNo rows available."
+    cur_hash = get_current_rules_hash()
+    df["_epoch"] = [derive_rules_epoch(x) for x in df["opened_at"]]
+    closed_all = _attach_r(df[(df["status"].isin(["TP", "BE", "SL", "EXPIRED"])) & (df["_epoch"] == "v3c")].copy())
+    sub = closed_all[closed_all["source"].isin(["CTRL", "shadow"])].sort_values("opened_at").reset_index(drop=True)
     if len(sub) < 10:
-        return f"=== FEATURE STUDY (epoch={epoch_lbl}, hash={cur_hash}, closed={len(sub)}) ===\nInsufficient closed rows (need >= 10)."
+        return f"=== FEATURE STUDY (epoch=v3c, hash={cur_hash}, closed={len(sub)}) ===\nInsufficient rows."
 
-    split_idx = int(len(sub) * 0.60)
-    train_df = sub.iloc[:split_idx].copy()
-    test_df = sub.iloc[split_idx:].copy()
+    sp = int(len(sub) * 0.60)
+    tr_all, te_all = sub.iloc[:sp].copy(), sub.iloc[sp:].copy()
+    bull_df = sub[sub["btc_tier"].astype(str).str.upper() == "BULLISH"].copy()
+    bear_df = sub[sub["btc_tier"].astype(str).str.upper().isin(["TIER1_MILD", "TIER2_SEVERE"])].copy()
 
     lines = [
-        f"=== FEATURE STUDY (epoch={epoch_lbl}, hash={cur_hash}, CTRL+shadow closed={len(sub)}: fit60%={len(train_df)}, eval40%={len(test_df)}) ===",
-        "55 comparisons (11 features x 5 bins): a single bin can be luck; a feature counts only if the direction holds on the later 40% as well.",
-        "Feature | Spearman(fit60%,eval40%,dir) | Q1..Q5 Summary (Fit60% -> Eval40%)",
+        f"=== FEATURE STUDY (epoch=v3c, hash={cur_hash}, CTRL+shadow closed={len(sub)}: fit60%={len(tr_all)}, eval40%={len(te_all)}) ===",
+        "55 comparisons (11 features x 5 bins): only features agreeing across fit60%, eval40%, BULLISH, and TIER1/TIER2 are listed.",
     ]
 
-    same_dir_cnt = 0
-    tested_feats = 0
+    agreed_feats = []
     for feat in STUDY_FEATURES:
-        tr_vals = _num_series(train_df, feat)
-        te_vals = _num_series(test_df, feat)
-        sp_tr = _spearman_corr(tr_vals, train_df["_r1"])
-        sp_te = _spearman_corr(te_vals, test_df["_r1"])
-        dir_ok = False
-        if sp_tr is not None and sp_te is not None:
-            tested_feats += 1
-            if (sp_tr > 0 and sp_te > 0) or (sp_tr < 0 and sp_te < 0):
-                same_dir_cnt += 1
-                dir_ok = True
-        sp_str = f"rho={sp_tr:+.3f}/{sp_te:+.3f}({'SAME' if dir_ok else 'FLIP'})" if (sp_tr is not None and sp_te is not None) else "rho=n/a"
+        r_tr = _spearman_corr(_num_series(tr_all, feat), tr_all["_r1"])
+        r_te = _spearman_corr(_num_series(te_all, feat), te_all["_r1"])
+        r_bu = _spearman_corr(_num_series(bull_df, feat), bull_df["_r1"])
+        r_be = _spearman_corr(_num_series(bear_df, feat), bear_df["_r1"])
+        vals = [r_tr, r_te, r_bu, r_be]
+        if all(v is not None for v in vals) and (all(v > 0 for v in vals) or all(v < 0 for v in vals)):
+            agreed_feats.append(feat)
+            lines.append(f"AGREED {feat}: fit={r_tr:+.3f}, eval={r_te:+.3f}, BULL(n={len(bull_df)})={r_bu:+.3f}, T1/T2(n={len(bear_df)})={r_be:+.3f}")
+    if not agreed_feats:
+        lines.append("AGREED features across all 4 slices (fit60%, eval40%, BULLISH, TIER1/TIER2): 0/11")
 
-        tr_clean = tr_vals.dropna()
-        if len(tr_clean) < 10:
-            lines.append(f"{feat} | {sp_str} | insufficient rows ({len(tr_clean)})")
-            continue
-        qs = sorted(set(np.quantile(tr_clean, [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]).tolist()))
-        if len(qs) < 3:
-            lines.append(f"{feat} | {sp_str} | low variance (unique quantiles < 3)")
-            continue
-        bin_parts = []
-        for b_i in range(len(qs) - 1):
-            lo, hi = qs[b_i], qs[b_i + 1]
-            if b_i == 0:
-                m_tr = tr_vals.notnull() & (tr_vals <= hi)
-                m_te = te_vals.notnull() & (te_vals <= hi)
-            elif b_i == len(qs) - 2:
-                m_tr = tr_vals.notnull() & (tr_vals > lo)
-                m_te = te_vals.notnull() & (te_vals > lo)
-            else:
-                m_tr = tr_vals.notnull() & (tr_vals > lo) & (tr_vals <= hi)
-                m_te = te_vals.notnull() & (te_vals > lo) & (te_vals <= hi)
-            r_tr = _eval_slice(train_df[m_tr])
-            r_te = _eval_slice(test_df[m_te])
-            bin_parts.append(f"Q{b_i+1}[{lo:.1f}..{hi:.1f}]:{r_tr[3]}{r_tr[4]}->{r_te[3]}{r_te[4]}")
-        lines.append(f"{feat} | {sp_str} | " + " ; ".join(bin_parts))
+    # 2x2 median split: hi24_dist_pct x rsi_15m
+    h_vals = _num_series(sub, "hi24_dist_pct")
+    r_vals = _num_series(sub, "rsi_15m")
+    valid_2x2 = sub[h_vals.notnull() & r_vals.notnull()].copy()
+    if len(valid_2x2) >= 10:
+        h_med = float(h_vals.dropna().median())
+        r_med = float(r_vals.dropna().median())
+        lines.append(f"--- 2x2 MEDIAN SPLIT: hi24_dist_pct (med={h_med:.2f}) x rsi_15m (med={r_med:.1f}) ---")
+        hv = _num_series(valid_2x2, "hi24_dist_pct")
+        rv = _num_series(valid_2x2, "rsi_15m")
+        for lbl, m in [
+            ("FarHi & LowRSI", (hv >= h_med) & (rv < r_med)),
+            ("FarHi & HighRSI", (hv >= h_med) & (rv >= r_med)),
+            ("NearHi & LowRSI", (hv < h_med) & (rv < r_med)),
+            ("NearHi & HighRSI", (hv < h_med) & (rv >= r_med)),
+        ]:
+            ev = _eval_slice(valid_2x2[m])
+            lines.append(f"  {lbl}: n={ev[0]}/{ev[1]}b, T1win={ev[2]}, avgR={ev[3]} {ev[4]}")
 
-    lines.append(f"Direction consistency across 60%->40% split: {same_dir_cnt}/{tested_feats} features kept same Spearman sign.")
-
-    has_feats = _num_series(sub, "rsi_15m_slope3").notnull()
-    sub_f = sub[has_feats].copy()
-    if not sub_f.empty:
-        sp2 = int(len(sub_f) * 0.60)
-        tr_f, te_f = sub_f.iloc[:sp2], sub_f.iloc[sp2:]
-        g_tr, g_te = _fresh_v1_gate_mask(tr_f), _fresh_v1_gate_mask(te_f)
-        p60, f60 = _eval_slice(tr_f[g_tr]), _eval_slice(tr_f[~g_tr])
-        p40, f40 = _eval_slice(te_f[g_te]), _eval_slice(te_f[~g_te])
-        lines.append("--- FRESH_V1 BASE GATE (PASS vs FAIL on CTRL+shadow, epoch=v3b) ---")
-        lines.append(f"PASS | 60%:{p60[0]}/{p60[1]}b,{p60[2]},{p60[3]},{p60[4]} | 40%:{p40[0]}/{p40[1]}b,{p40[2]},{p40[3]},{p40[4]}")
-        lines.append(f"FAIL | 60%:{f60[0]}/{f60[1]}b,{f60[2]},{f60[3]},{f60[4]} | 40%:{f40[0]}/{f40[1]}b,{f40[2]},{f40[3]},{f40[4]}")
-
+    lines.extend(_chosen_vs_random_lines(closed_all))
     return "\n".join(lines[:80])
 
 if __name__ == "__main__":
