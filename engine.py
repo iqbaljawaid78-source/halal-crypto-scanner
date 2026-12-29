@@ -177,6 +177,39 @@ def calc_indicators_closed(df):
         float(atr.iloc[-1]),
     )
 
+BTC_TIER_PROFILE = "live"
+
+BTC_TIER_CONFIGS = {
+    "live": {
+        "TIER3_DROP_24H": -6.0,
+        "TIER3_DROP_4H": -3.5,
+        "TIER3_RSI_4H": 34.0,
+        "TIER2_DROP_24H": -2.5,
+        "TIER2_RSI_4H": 42.0,
+        "TIER2_ADX_4H_MIN": None,
+        "BULL_RSI_4H": 48.0,
+        "BULL_EXIT_RSI_4H": 45.0,
+        "BULL_DROP_24H": -1.5,
+        "BULL_EXIT_DROP_24H": -2.0,
+    },
+    "approved": {
+        "TIER3_DROP_24H": -4.5,
+        "TIER3_DROP_4H": None,
+        "TIER3_RSI_4H": 30.0,
+        "TIER3_EXIT_DROP_24H": -3.8,
+        "TIER3_EXIT_RSI_4H": 34.0,
+        "TIER2_DROP_24H": -2.5,
+        "TIER2_RSI_4H": None,
+        "TIER2_ADX_4H_MIN": 25.0,
+        "TIER2_EXIT_DROP_24H": -2.0,
+        "TIER2_EXIT_ADX_4H": 22.0,
+        "BULL_RSI_4H": 48.0,
+        "BULL_EXIT_RSI_4H": 45.0,
+        "BULL_DROP_24H": -1.5,
+        "BULL_EXIT_DROP_24H": -2.0,
+    },
+}
+
 def evaluate_btc_guard(exchange_name="Binance", previous_tier=None):
     df1 = get_klines("BTC", "1h", exchange_name, 100)
     df4 = get_klines("BTC", "4h", exchange_name, 100)
@@ -208,28 +241,33 @@ def evaluate_btc_guard(exchange_name="Binance", previous_tier=None):
         "btc_ema_state_4h": ema_4h_state,
     }
 
-    if pct_24h <= -6.0 or pct_4h <= -3.5 or (c4 < e50_4 and rsi4 < 34.0):
-        tier = "TIER3_CRASH"
-        status = f"TIER 3 CRASH ({pct_24h:+.2f}% 24h | 4h RSI {rsi4:.1f}) — Entries Locked"
-        return False, tier, status, metrics, df1
+    cfg = BTC_TIER_CONFIGS[BTC_TIER_PROFILE]
+    if BTC_TIER_PROFILE == "approved":
+        t3_hit = (pct_24h <= cfg["TIER3_DROP_24H"]) or (rsi4 <= cfg["TIER3_RSI_4H"])
+        if previous_tier == "TIER3_CRASH":
+            t3_hit = (pct_24h <= cfg["TIER3_EXIT_DROP_24H"]) or (rsi4 <= cfg["TIER3_EXIT_RSI_4H"])
+        if t3_hit:
+            return False, "TIER3_CRASH", f"TIER 3 CRASH ({pct_24h:+.2f}% 24h | 4h RSI {rsi4:.1f}) — Entries Locked", metrics, df1
+        both_ema_broken = (c4 < e20_4) and (c4 < e50_4)
+        t2_hit = (pct_24h <= cfg["TIER2_DROP_24H"]) or (both_ema_broken and adx4 >= cfg["TIER2_ADX_4H_MIN"])
+        if previous_tier == "TIER2_SEVERE":
+            t2_hit = (pct_24h <= cfg["TIER2_EXIT_DROP_24H"]) or (both_ema_broken and adx4 >= cfg["TIER2_EXIT_ADX_4H"])
+        if t2_hit:
+            return False, "TIER2_SEVERE", f"TIER 2 SEVERE BEARISH ({pct_24h:+.2f}% 24h | 4h ADX {adx4:.1f})", metrics, df1
+    else:
+        if pct_24h <= cfg["TIER3_DROP_24H"] or pct_4h <= cfg["TIER3_DROP_4H"] or (c4 < e50_4 and rsi4 < cfg["TIER3_RSI_4H"]):
+            return False, "TIER3_CRASH", f"TIER 3 CRASH ({pct_24h:+.2f}% 24h | 4h RSI {rsi4:.1f}) — Entries Locked", metrics, df1
+        if c4 < e50_4 and (pct_24h <= cfg["TIER2_DROP_24H"] or rsi4 < cfg["TIER2_RSI_4H"]):
+            return False, "TIER2_SEVERE", f"TIER 2 SEVERE BEARISH ({pct_24h:+.2f}% 24h | 4h RSI {rsi4:.1f})", metrics, df1
 
-    if c4 < e50_4 and (pct_24h <= -2.5 or rsi4 < 42.0):
-        tier = "TIER2_SEVERE"
-        status = f"TIER 2 SEVERE BEARISH ({pct_24h:+.2f}% 24h | 4h RSI {rsi4:.1f})"
-        return False, tier, status, metrics, df1
-
-    bull_cond = (c1 > e20_1) and (c4 > e20_4) and (rsi4 >= 48.0) and (pct_24h > -1.5)
+    bull_cond = (c1 > e20_1) and (c4 > e20_4) and (rsi4 >= cfg["BULL_RSI_4H"]) and (pct_24h > cfg["BULL_DROP_24H"])
     if previous_tier == "BULLISH":
-        bull_cond = (c1 > e50_1) and (c4 > e50_4) and (rsi4 >= 45.0) and (pct_24h > -2.0)
+        bull_cond = (c1 > e50_1) and (c4 > e50_4) and (rsi4 >= cfg["BULL_EXIT_RSI_4H"]) and (pct_24h > cfg["BULL_EXIT_DROP_24H"])
 
     if bull_cond:
-        tier = "BULLISH"
-        status = f"BULLISH ({pct_24h:+.2f}% 24h | 4h RSI {rsi4:.1f} | ADX {adx4:.1f})"
-        return True, tier, status, metrics, df1
+        return True, "BULLISH", f"BULLISH ({pct_24h:+.2f}% 24h | 4h RSI {rsi4:.1f} | ADX {adx4:.1f})", metrics, df1
 
-    tier = "TIER1_MILD"
-    status = f"TIER 1 MILD BEARISH ({pct_24h:+.2f}% 24h | 4h RSI {rsi4:.1f})"
-    return False, tier, status, metrics, df1
+    return False, "TIER1_MILD", f"TIER 1 MILD BEARISH ({pct_24h:+.2f}% 24h | 4h RSI {rsi4:.1f})", metrics, df1
 
 def _calc_freshness_metrics(dfc15, dfc1, live_price, e20_15, pct_24h):
     rsi15_series = _calc_rsi(dfc15["close"], 14)
