@@ -1,4 +1,6 @@
 === 1. GIT LOG SINCE 2026-12-23 ===
+00fc20c Update audit_view.py
+d72f9f8 chore: update review/REVIEW_PACK.txt [skip ci]
 f51bcab chore: update review/REVIEW_PACK.txt [skip ci]
 ca8e5b1 Update feature_study.py
 f367f55 Update run_cron.py
@@ -94,41 +96,14 @@ d66259f Update paper_store.py
 
 === 2. GIT DIFF --STAT SINCE 2026-12-23 ===
 .github/scripts/run_cron.py |  10 ++-
- app.py                      |   4 +-
+ audit_view.py               |  14 +--
  feature_study.py            | 202 +++++++++++++++++++++-----------------------
- health_report.py            |  35 +++++---
- review/REVIEW_PACK.txt      |  41 ++++++++-
- 5 files changed, 170 insertions(+), 122 deletions(-)
+ review/REVIEW_PACK.txt      |  66 ++++++++++-----
+ 4 files changed, 160 insertions(+), 132 deletions(-)
 
 === 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
 --- engine.py (momentum eligibility) ---
 fatal: invalid object name '175,215'.
---- .github/scripts/run_cron.py ---
-diff --git a/.github/scripts/run_cron.py b/.github/scripts/run_cron.py
-index bf87b51..ed1f5c4 100644
---- a/.github/scripts/run_cron.py
-+++ b/.github/scripts/run_cron.py
-@@ -262,2 +262,3 @@ def step_summary():
-     scn_ok = bool(st.get("scan_ok", False))
-+    scn_reason = str(st.get("scan_reason", "did not run"))
-     tot_sec = round(float(st.get("refresh_sec", 0.0)) + float(st.get("scan_sec", 0.0)), 2)
-@@ -268,5 +269,7 @@ def step_summary():
-         f"Step A (Refresh Open Trades): {'PASS' if ref_ok else 'FAIL'} ({st.get('refresh_reason', 'did not run')})",
--        f"Step B (Headless Scan & Feed): {'PASS' if scn_ok else 'FAIL'} ({st.get('scan_reason', 'did not run')})",
-+        f"Step B (Headless Scan & Feed): {'PASS' if scn_ok else 'FAIL'} ({scn_reason})",
-         f"TOTAL SCRIPT RUNTIME: {tot_sec}s (est. script billed minutes: {billed_mins})",
-     ]
-+    if "skip" in scn_reason.lower():
-+        lines.append(f"SKIP REASON LOGGED: {scn_reason}")
-     print("\n".join(lines), flush=True)
-@@ -289,2 +292,7 @@ def step_summary():
- 
-+    age_h = ps.get_last_cron_scan_age_hours(force_refresh=True)
-+    if age_h is not None and age_h > 3.0:
-+        print(f"ERROR: Stale cron scan ({age_h:.1f}h > 3.0h) after skip/failure. Marking workflow RED for GitHub email alert.", flush=True)
-+        return 1
-+
-     if tot_sec > 120.0:
 --- paper_store.py (cooldown) ---
 fatal: invalid object name '450,530'.
 --- feed_builder.py (sort functions) ---
@@ -150,18 +125,18 @@ mobile_view.py:261:                with st.container(border=True):
 mobile_view.py:281:                with st.container(border=True):
 paper_store.py:596:        if p.startswith("order="):
 paper_store.py:598:    return "order=legacy"
-review/REVIEW_PACK.txt:148:CHANGELOG.md:6:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
-review/REVIEW_PACK.txt:149:app.py:82:        with st.container(border=True):
-review/REVIEW_PACK.txt:150:app.py:349:                with st.container(border=True):
-review/REVIEW_PACK.txt:151:app.py:427:                    with st.container(border=True):
-review/REVIEW_PACK.txt:152:feed_builder.py:335:            order_flag = f"order={order_tag}"
-review/REVIEW_PACK.txt:153:feed_builder.py:607:        & (flags_s.str.contains("order=fresh_v1", na=False))
-review/REVIEW_PACK.txt:154:mobile_view.py:112:            container_ctx = st.container(border=True)
-review/REVIEW_PACK.txt:155:mobile_view.py:209:                with st.container(border=True):
+review/REVIEW_PACK.txt:141:CHANGELOG.md:6:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
+review/REVIEW_PACK.txt:142:app.py:82:        with st.container(border=True):
+review/REVIEW_PACK.txt:143:app.py:349:                with st.container(border=True):
+review/REVIEW_PACK.txt:144:app.py:427:                    with st.container(border=True):
+review/REVIEW_PACK.txt:145:feed_builder.py:335:            order_flag = f"order={order_tag}"
+review/REVIEW_PACK.txt:146:feed_builder.py:607:        & (flags_s.str.contains("order=fresh_v1", na=False))
+review/REVIEW_PACK.txt:147:mobile_view.py:112:            container_ctx = st.container(border=True)
+review/REVIEW_PACK.txt:148:mobile_view.py:209:                with st.container(border=True):
 headless import streamlit: 0 hits (CLEAN)
 
 === 5. PY_COMPILE & TEST OUTPUT ===
-py_compile: ALL OK
+py_compile: audit_view.py: Sorry: IndentationError: unexpected indent (audit_view.py, line 212)
 test_output:
 REPRODUCED FAILING SHAPE: AttributeError: 'list' object has no attribute 'get'
 FIXED UNPACKING OUTPUT: top_rows=1, funnel_WATCH={'eligible': 1, 'passed': 1, 'written': 1, 'drop_reasons': {}}
