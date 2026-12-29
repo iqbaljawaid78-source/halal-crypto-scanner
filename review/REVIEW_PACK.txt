@@ -1,4 +1,9 @@
 === 1. GIT LOG SINCE 2026-12-23 ===
+ca8e5b1 Update feature_study.py
+f367f55 Update run_cron.py
+8026642 Update app.py
+506a149 Update health_report.py
+13a5b36 chore: update review/REVIEW_PACK.txt [skip ci]
 08f12d5 chore: update review/REVIEW_PACK.txt [skip ci]
 8cd79b4 Update feature_study.py
 ab6a57c Update feature_study.py
@@ -95,14 +100,42 @@ ce4143e Update engine.py
 88610b7 Update ui_layout.py
 
 === 2. GIT DIFF --STAT SINCE 2026-12-23 ===
-audit_view.py          |  16 +++++-
- feature_study.py       | 149 ++++++++++++++++++++++++++++++++++++-------------
- review/REVIEW_PACK.txt |  42 ++++++--------
- 3 files changed, 140 insertions(+), 67 deletions(-)
+.github/scripts/run_cron.py |  10 ++-
+ app.py                      |   4 +-
+ feature_study.py            | 202 +++++++++++++++++++++-----------------------
+ health_report.py            |  35 +++++---
+ review/REVIEW_PACK.txt      |  22 ++---
+ 5 files changed, 144 insertions(+), 129 deletions(-)
 
 === 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
 --- engine.py (momentum eligibility) ---
 fatal: invalid object name '175,215'.
+--- .github/scripts/run_cron.py ---
+diff --git a/.github/scripts/run_cron.py b/.github/scripts/run_cron.py
+index bf87b51..ed1f5c4 100644
+--- a/.github/scripts/run_cron.py
++++ b/.github/scripts/run_cron.py
+@@ -262,2 +262,3 @@ def step_summary():
+     scn_ok = bool(st.get("scan_ok", False))
++    scn_reason = str(st.get("scan_reason", "did not run"))
+     tot_sec = round(float(st.get("refresh_sec", 0.0)) + float(st.get("scan_sec", 0.0)), 2)
+@@ -268,5 +269,7 @@ def step_summary():
+         f"Step A (Refresh Open Trades): {'PASS' if ref_ok else 'FAIL'} ({st.get('refresh_reason', 'did not run')})",
+-        f"Step B (Headless Scan & Feed): {'PASS' if scn_ok else 'FAIL'} ({st.get('scan_reason', 'did not run')})",
++        f"Step B (Headless Scan & Feed): {'PASS' if scn_ok else 'FAIL'} ({scn_reason})",
+         f"TOTAL SCRIPT RUNTIME: {tot_sec}s (est. script billed minutes: {billed_mins})",
+     ]
++    if "skip" in scn_reason.lower():
++        lines.append(f"SKIP REASON LOGGED: {scn_reason}")
+     print("\n".join(lines), flush=True)
+@@ -289,2 +292,7 @@ def step_summary():
+ 
++    age_h = ps.get_last_cron_scan_age_hours(force_refresh=True)
++    if age_h is not None and age_h > 3.0:
++        print(f"ERROR: Stale cron scan ({age_h:.1f}h > 3.0h) after skip/failure. Marking workflow RED for GitHub email alert.", flush=True)
++        return 1
++
+     if tot_sec > 120.0:
 --- paper_store.py (cooldown) ---
 fatal: invalid object name '450,530'.
 --- feed_builder.py (sort functions) ---
