@@ -161,9 +161,9 @@ with st.sidebar:
         st.warning(f"🟡 {_storage_label}")
     _cron_age_h = _safe_cron_age_hours()
     if _cron_age_h is None:
-        st.error("🔴 last cron scan: no cron scan recorded yet")
+        st.error("🔴 scan stopped: no cron scan recorded yet")
     elif _cron_age_h > 2.0:
-        st.error(f"🔴 last cron scan: {_cron_age_h:.1f} h ago")
+        st.error(f"🔴 scan stopped: last cron scan {_cron_age_h:.1f} h ago")
     else:
         st.caption(f"⏱️ last cron scan: {_cron_age_h:.1f} h ago")
 prev_btc_tier = ps.get_last_btc_tier()
