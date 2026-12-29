@@ -111,6 +111,8 @@ def _prepare_ctrl_shadow_df():
     sub["_block"] = [_utc_6h_block(x) for x in sub["opened_at"]]
     sub = sub.sort_values("opened_at").reset_index(drop=True)
     return sub, "v3b", cur_hash
+def _eval_slice(sl_df):
+    n_rows = int(len(sl_df))
     if n_rows == 0:
         return 0, 0, "n/a", "n/a", "n/a"
     t1_st = sl_df["t1_status"].astype(str)
