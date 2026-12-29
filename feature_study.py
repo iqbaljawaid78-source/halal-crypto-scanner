@@ -1,10 +1,12 @@
+import json
 import math
+import hashlib
 from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 import paper_store as ps
-from feed_builder import FRESH_V1_CONFIG, t_critical_95
-from health_report import derive_rules_epoch, get_current_rules_hash
+import engine
+from feed_builder import FRESH_V1_CONFIG, FEED_RANK_CONFIG, t_critical_95
 
 STUDY_FEATURES = [
     "score_pts",
@@ -20,16 +22,49 @@ STUDY_FEATURES = [
     "candles_since_rsi65_cross",
 ]
 
-def _utc_6h_block(ts_str):
+def _parse_iso_dt(ts_str):
     try:
         dt = datetime.fromisoformat(str(ts_str).strip())
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        else:
-            dt = dt.astimezone(timezone.utc)
-        return f"{dt.strftime('%Y-%m-%d')}_B{dt.hour // 6}"
+        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
     except Exception:
+        return None
+
+def derive_rules_epoch(opened_at_str):
+    dt = _parse_iso_dt(opened_at_str)
+    if dt is None:
+        return "v3b"
+    cutoff = datetime(2026, 12, 20, 0, 0, 0, tzinfo=timezone.utc)
+    return "v3a" if dt < cutoff else "v3b"
+
+def get_current_rules_hash():
+    snap = {
+        "MODEL_VERSION": getattr(engine, "MODEL_VERSION", "unknown"),
+        "MOM_RSI_BAND": "62.0<=rsi15<=71.0",
+        "MOM_VOL_15M_MIN": 2.0,
+        "STD_VOL_15M_MIN": 1.2,
+        "MOM_ADX_1H_MIN": 22.0,
+        "BULL_RSI4_MIN": "48.0(45.0_prev)",
+        "BULL_24H_MIN": "-1.5%(-2.0%_prev)",
+        "TIER2_SEVERE": "c4<e50_4&(24h<=-2.5%|rsi4<42.0)",
+        "TIER3_CRASH": "24h<=-6.0%|4h<=-3.5%|(c4<e50_4&rsi4<34.0)",
+        "FRESH_ATR1H_MIN": FRESH_V1_CONFIG["ATR1H_MIN"],
+        "FRESH_RSI15_MAX": FRESH_V1_CONFIG["RSI15_MAX"],
+        "FRESH_EMA20_MAX": FRESH_V1_CONFIG["EMA20_DIST_15M_MAX"],
+        "FRESH_SLOPE3_MIN": FRESH_V1_CONFIG["RSI15_SLOPE3_MIN"],
+        "FRESH_MOM_CROSS": FRESH_V1_CONFIG["MOM_CROSS_CANDLES_MAX"],
+        "FRESH_RS24": f"{FRESH_V1_CONFIG['RS24_MIN']}..{FRESH_V1_CONFIG['RS24_MAX']}",
+        "FRESH_RS6_MIN": FRESH_V1_CONFIG["RS6_MIN"],
+        "FRESH_TM_CHG24": f"{FRESH_V1_CONFIG['TM_CHG24_MIN']}..{FRESH_V1_CONFIG['TM_CHG24_MAX']}",
+        "LOG_TOP_PER_CAT": FEED_RANK_CONFIG["LOG_TOP_PER_CAT"],
+        "SL_TARGET": "ATR_SL / T1=+1.4% / T2=+2.0% net",
+    }
+    return hashlib.sha256(json.dumps(snap, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+
+def _utc_6h_block(ts_str):
+    dt = _parse_iso_dt(ts_str)
+    if dt is None:
         return ""
+    return f"{dt.strftime('%Y-%m-%d')}_B{dt.hour // 6}"
 
 def _num_series(df_in, col_name):
     s = df_in[col_name].astype(str)
@@ -76,8 +111,6 @@ def _prepare_ctrl_shadow_df():
     sub["_block"] = [_utc_6h_block(x) for x in sub["opened_at"]]
     sub = sub.sort_values("opened_at").reset_index(drop=True)
     return sub, "v3b", cur_hash
-def _eval_slice(sl_df):
-    n_rows = int(len(sl_df))
     if n_rows == 0:
         return 0, 0, "n/a", "n/a", "n/a"
     t1_st = sl_df["t1_status"].astype(str)
