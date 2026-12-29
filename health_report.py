@@ -222,7 +222,7 @@ def build_health_report(runtime_meta=None):
         f"1. Cadence: expected scans in 24 h = 24, actual = {c_24}, consecutive missed hours = {consec_missed} | 72h={c_72} ({first_72} .. {last_72}), last_age={last_age}, gaps>90m({len(gaps)}): {', '.join(gaps[-4:]) or 'none'}",
         f"2. A/B (last {len(sids_24)} cron): " + " | ".join(ab_parts),
         f"3. Fill% (all v3b+v3c={len(v3bc)}): {fill_v3bc}",
-        f"4. RULES [hash={cur_h}, prev={prev_h}, epoch=v3c, profile={snap['BTC_TIER_PROFILE']}]: ver={snap['MODEL_VERSION']}, mom_rsi={snap['MOM_RSI_BAND']}, mom_vol15>={snap['MOM_VOL_15M_MIN']}, std_vol15>=1.2, mom_adx1h>=22.0",
+        f"4. RULES [hash={cur_h}, prev={prev_h}, epoch=v3c,         f"4. RULES [hash={cur_h}, prev={prev_h}, epoch=v3c, profile={getattr(engine, 'BTC_TIER_PROFILE', 'live')}]: ver={snap['MODEL_VERSION']}, mom_rsi={snap['MOM_RSI_BAND']}, mom_vol15>={snap['MOM_VOL_15M_MIN']}, std_vol15>=1.2, mom_adx1h>=22.0",]: ver={snap['MODEL_VERSION']}, mom_rsi={snap['MOM_RSI_BAND']}, mom_vol15>={snap['MOM_VOL_15M_MIN']}, std_vol15>=1.2, mom_adx1h>=22.0",
         f"   btc_tiers: bull_rsi4>={snap['BULL_RSI4_MIN']}, bull_24h>{snap['BULL_24H_MIN']}, tier2={snap['TIER2_SEVERE']}, crash={snap['TIER3_CRASH']}",
         f"   fresh_v1: atr1h>={snap['FRESH_ATR1H_MIN']}, rsi15<={snap['FRESH_RSI15_MAX']}, ema20<={snap['FRESH_EMA20_MAX']}, slope3>={snap['FRESH_SLOPE3_MIN']}, cross<={snap['FRESH_MOM_CROSS']}, rs24={snap['FRESH_RS24']}/rs6>={snap['FRESH_RS6_MIN']}, tm_chg24={snap['FRESH_TM_CHG24']}, {snap['SL_TARGET']}",
     ]
