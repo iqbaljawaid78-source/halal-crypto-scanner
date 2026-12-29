@@ -1,4 +1,7 @@
 === 1. GIT LOG SINCE 2026-12-23 ===
+09ced02 Update feature_study.py
+20d5c43 Update health_report.py
+335c2f7 chore: update review/REVIEW_PACK.txt [skip ci]
 77cdeb7 Update scan_runner.py
 3a7d5a5 Update CHANGELOG.md
 a135d0b Update refresh_trades.yml
@@ -98,32 +101,18 @@ aa473a7 Update scan_runner.py
 4c8241d Update helpers.py
 f42a682 Create import_history.yml
 3794884 Update test_feed_step1.py
-bbd7248 Update feed_builder.py
-b8b8dd7 Update refresh_trades.yml
 
 === 2. GIT DIFF --STAT SINCE 2026-12-23 ===
-.github/workflows/refresh_trades.yml |  3 ++-
- CHANGELOG.md                         | 11 +++++++++++
- review/REVIEW_PACK.txt               | 35 +++++++++++++----------------------
- scan_runner.py                       |  2 +-
- 4 files changed, 27 insertions(+), 24 deletions(-)
+CHANGELOG.md           | 11 ++++++++++
+ feature_study.py       |  1 -
+ health_report.py       |  1 -
+ review/REVIEW_PACK.txt | 58 ++++++++++++++++++++++++++++++++++++--------------
+ scan_runner.py         |  2 +-
+ 5 files changed, 54 insertions(+), 19 deletions(-)
 
 === 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
 --- engine.py (momentum eligibility) ---
 fatal: invalid object name '175,215'.
---- .github/workflows/refresh_trades.yml ---
-diff --git a/.github/workflows/refresh_trades.yml b/.github/workflows/refresh_trades.yml
-index 7236a46..3ad7f47 100644
---- a/.github/workflows/refresh_trades.yml
-+++ b/.github/workflows/refresh_trades.yml
-@@ -29,3 +29,3 @@ jobs:
- 
--      - name: Install dependencies
-+      - name: Install & verify headless dependencies
-         run: |
-@@ -37,2 +37,3 @@ jobs:
-           fi
-+          python -c "import pandas, numpy, requests, gspread, engine, paper_engine, scan_runner, feed_builder, momentum_guard, market_health, relative_strength, health_report, feature_study; print('HEADLESS IMPORTS OK')" || { echo "FATAL: Headless module import failed"; exit 1; }
 --- paper_store.py (cooldown) ---
 fatal: invalid object name '450,530'.
 --- feed_builder.py (sort functions) ---
@@ -149,10 +138,10 @@ mobile_view.py:261:                with st.container(border=True):
 mobile_view.py:281:                with st.container(border=True):
 paper_store.py:596:        if p.startswith("order="):
 paper_store.py:598:    return "order=legacy"
-review/REVIEW_PACK.txt:118:CHANGELOG.md:6:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
-review/REVIEW_PACK.txt:119:app.py:82:        with st.container(border=True):
-review/REVIEW_PACK.txt:120:app.py:349:                with st.container(border=True):
-review/REVIEW_PACK.txt:121:app.py:427:                    with st.container(border=True):
+review/REVIEW_PACK.txt:136:CHANGELOG.md:1:## 2026-12-29 — Experimental Arm `feed_room` (`order=room_v1`), Apps Script Watchdog & Rules Epoch `v3c`
+review/REVIEW_PACK.txt:137:CHANGELOG.md:2:- **New Experimental Arm `feed_room` (`order=room_v1`) Registered & Frozen (2026-12-29):**
+review/REVIEW_PACK.txt:138:CHANGELOG.md:5:  - Ordering & Logging: sorted by `hi24_dist_pct` desc, then `atr1h_pct` desc; up to 5 per scan, `source="feed_room"`, `flags="order=room_v1;room_rank_X"`, 4h cooldown per `(symbol, source, order_tag)`, deduplicated per scan.
+review/REVIEW_PACK.txt:139:CHANGELOG.md:17:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
 headless import streamlit: 0 hits (CLEAN)
 
 === 5. PY_COMPILE & TEST OUTPUT ===
