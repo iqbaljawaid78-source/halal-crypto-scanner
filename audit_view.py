@@ -1,9 +1,12 @@
+import math
 import streamlit as st
 import pandas as pd
 import numpy as np
 from datetime import datetime, timezone, timedelta
 from helpers import fmt_price
 from trade_style import style_trades
+from feed_builder import t_critical_95
+from health_report import derive_rules_epoch, get_current_rules_hash
 
 PKT = timezone(timedelta(hours=5))
 
@@ -16,6 +19,17 @@ def _local(series):
         except Exception:
             out.append(str(val))
     return out
+
+def _utc_1h_block(ts_str):
+    try:
+        dt = datetime.fromisoformat(str(ts_str).strip())
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        else:
+            dt = dt.astimezone(timezone.utc)
+        return dt.strftime("%Y-%m-%d_%H")
+    except Exception:
+        return ""
 
 def _attach_computed_r(df):
     out = df.copy()
@@ -31,6 +45,7 @@ def _attach_computed_r(df):
 
     out["_r_t1"] = t1_pnl / valid_denom
     out["_r_t2"] = t2_pnl / valid_denom
+    out["_b1"] = [_utc_1h_block(x) for x in out["opened_at"]]
     return out
 
 def _max_drawdown_r(r_series):
@@ -84,28 +99,70 @@ def _calc_group_stats(sub_df):
         "Avg PnL %": f"{avg_pnl:+.2f}%",
         "Avg Hours": f"{avg_h:.1f}h" if pd.notnull(avg_h) else "—"
     }
+def _calc_arm_excess_vs_ctrl(arm_df, ctrl_by_hour):
+    closed_cnt = int(len(arm_df))
+    hrs_cov = int(arm_df["_b1"].nunique()) if (not arm_df.empty and "_b1" in arm_df.columns) else 0
+    if arm_df.empty:
+        return {
+            "Closed Rows": 0,
+            "Hours Covered": 0,
+            "Matched 1h Blocks": 0,
+            "Excess T1 R vs CTRL (Same 1h)": "—",
+            "95% CI": "—",
+        }
+    valid = arm_df[(arm_df["_b1"] != "") & (arm_df["_r_t1"].notnull())]
+    diffs = []
+    for h, g in valid.groupby("_b1"):
+        if h in ctrl_by_hour:
+            diffs.append(float(g["_r_t1"].mean()) - ctrl_by_hour[h])
+    n_m = len(diffs)
+    if n_m >= 2:
+        m_ex = float(np.mean(diffs))
+        sd = float(np.std(diffs, ddof=1))
+        ci = t_critical_95(n_m - 1) * (sd / math.sqrt(n_m))
+        ex_str = f"{m_ex:+.2f}R"
+        ci_str = f"[{m_ex - ci:+.2f}, {m_ex + ci:+.2f}]"
+    elif n_m == 1:
+        ex_str = f"{diffs[0]:+.2f}R"
+        ci_str = "insuff (1h)"
+    else:
+        ex_str = "—"
+        ci_str = "—"
+    return {
+        "Closed Rows": closed_cnt,
+        "Hours Covered": hrs_cov,
+        "Matched 1h Blocks": n_m,
+        "Excess T1 R vs CTRL (Same 1h)": ex_str,
+        "95% CI": ci_str,
+    }
+
 def render_audit(closed_df):
     if closed_df is None or closed_df.empty:
         st.info("ابھی کوئی بند شدہ ٹریڈ موجود نہیں ہے جس کا آڈٹ کیا جا سکے۔")
         return
 
     df = _attach_computed_r(closed_df)
+    cur_hash = get_current_rules_hash()
+    df["rules_epoch"] = [derive_rules_epoch(x) for x in df["opened_at"]]
 
     versions = sorted([v for v in df["model_version"].astype(str).unique() if v.strip()], reverse=True)
     if not versions:
         versions = ["unknown"]
 
-    f_col1, f_col2 = st.columns([2, 3])
+    f_col1, f_col2, f_col3 = st.columns([1.5, 2.2, 2.3])
     with f_col1:
-        ver_choice = st.selectbox(
-            "🧬 Model Version (الگ آڈٹ):",
-            versions,
-            index=0,
-            key="audit_model_ver_filter"
-        )
+        ver_choice = st.selectbox("🧬 Model Version:", versions, index=0, key="audit_model_ver_filter")
     with f_col2:
+        epoch_choice = st.radio(
+            "🧬 Rules Epoch:",
+            ["v3c (2026-12-22+)", "v3b (2026-12-20..21)", "v3a (Before 2026-12-20)", "All Epochs"],
+            index=0,
+            horizontal=True,
+            key="audit_rules_epoch_filter"
+        )
+    with f_col3:
         tf_choice = st.radio(
-            "📅 دورانیہ منتخب کریں:",
+            "📅 دورانیہ:",
             ["1 دن (24h)", "7 دن (1W)", "30 دن (1M)", "All (مکمل)"],
             index=3,
             horizontal=True,
@@ -113,22 +170,13 @@ def render_audit(closed_df):
         )
 
     df = df[df["model_version"].astype(str) == ver_choice].copy()
-    from health_report import derive_rules_epoch, get_current_rules_hash
-    cur_hash = get_current_rules_hash()
-    df["rules_epoch"] = [derive_rules_epoch(x) for x in df["opened_at"]]
-    epoch_choice = st.radio(
-        "🧬 Rules Epoch (opened_at):",
-        ["v3c (2026-12-22+)", "v3b (2026-12-20..21)", "v3a (Before 2026-12-20)", "All Epochs"],
-        index=0,
-        horizontal=True,
-        key="audit_rules_epoch_filter"
-    )
     if epoch_choice.startswith("v3c"):
         df = df[df["rules_epoch"] == "v3c"].copy()
     elif epoch_choice.startswith("v3b"):
         df = df[df["rules_epoch"] == "v3b"].copy()
     elif epoch_choice.startswith("v3a"):
         df = df[df["rules_epoch"] == "v3a"].copy()
+
     now = datetime.now(timezone.utc)
     cutoff_map = {
         "1 دن (24h)": now - timedelta(days=1),
@@ -153,17 +201,18 @@ def render_audit(closed_df):
         df = df.loc[keep_idx].copy()
 
     if df.empty:
-        st.warning(f"منتخب کردہ ورژن (`{ver_choice}`) اور دورانیے ({tf_choice}) میں کوئی بند ٹریڈ نہیں ملی۔")
+        st.warning(f"منتخب کردہ ورژن (`{ver_choice}`)، ایپوک (`{epoch_choice}`) اور دورانیے ({tf_choice}) میں کوئی بند ٹریڈ نہیں ملی۔")
         return
 
-    strategy_df = df[~df["source"].astype(str).isin(["shadow", "CTRL", "feed", "feed_old", "feed_rest", "feed_old_rest"])].copy()
+    excluded_cohorts = ["shadow", "CTRL", "feed", "feed_old", "feed_order", "feed_room", "feed_rest", "feed_old_rest", "feed_order_rest"]
+    strategy_df = df[~df["source"].astype(str).isin(excluded_cohorts)].copy()
 
-    st.markdown(f"##### 🏆 مجموعی خلاصہ — `{ver_choice}` (Excluding Shadow, CTRL & Feed Cohorts)")
+    st.markdown(f"##### 🏆 مجموعی خلاصہ — `{ver_choice}` | Epoch `{epoch_choice}` | Hash `{cur_hash}`")
     overall = _calc_group_stats(strategy_df)
     if overall:
         c1, c2, c3, c4, c5, c6 = st.columns(6)
         c1.metric("Total Closed", overall["Trades"], f"BE: {overall['BE']} | Exp: {overall['Expired']}")
-        c2.metric("Win Rate (TP vs SL)", overall["Win % (TP vs SL)"], f"{overall['TP']} TP / {overall['TP'] + overall['SL']} resolved")
+        c2.metric("Win Rate (Resolved)", overall["Win % (TP vs SL)"], f"Incl. Exp/BE: {overall['Win % (Incl. Exp/BE)']}")
         c3.metric("Avg R (T1 / T2)", f"{overall['Avg T1 R']} / {overall['Avg T2 R']}", f"Max DD: {overall['Max DD (T1/T2 R)']}")
         c4.metric("T1 Hit Rate", overall["T1 Hit %"])
         c5.metric("Net Profit / Loss", overall["Net PnL ($)"], f"Avg {overall['Avg PnL %']}")
@@ -208,15 +257,14 @@ def render_audit(closed_df):
         with st.expander(f"🪙 کوائنز کے لحاظ سے مکمل جدول ({len(coin_df)} Coins)"):
             st.dataframe(coin_df, use_container_width=True, hide_index=True)
 
-st.markdown(f"##### 📂 کیٹیگری اور کنٹرول موازنہ — Epoch {epoch_choice}| Hash{cur_hash}")
+    st.markdown(f"##### 📂 کیٹیگری اور کنٹرول موازنہ — Epoch `{epoch_choice}` | Hash `{cur_hash}`")
+
     src_col = df["source"].astype(str)
 
     categories = [
         ("🟢 Bullish Market Setups (Excl. Shadow/CTRL/Feed)", strategy_df[strategy_df["btc_state"].astype(str).str.upper() == "BULLISH"]),
         ("🔴 Bearish Market Setups (Excl. Shadow/CTRL/Feed)", strategy_df[strategy_df["btc_state"].astype(str).str.upper() == "BEARISH"]),
         ("📌 Actionable Scanner (Auto/Main)", df[src_col.isin(["auto", "main", "legacy"])]),
-        ("🎯 Feed Top-N (Ranks 1–3)", df[src_col == "feed"]),
-        ("📋 Feed Rest (Ranks 4–6)", df[src_col == "feed_rest"]),
         ("👥 Shadow (Score >= 2, Rejected)", df[src_col == "shadow"]),
         ("🎲 CTRL (10 Random Baseline)", df[src_col == "CTRL"]),
         ("⚡ Momentum MOM (1.0% / SL 1.5%)", df[src_col.isin(["MOM", "momentum"])]),
@@ -237,46 +285,27 @@ st.markdown(f"##### 📂 کیٹیگری اور کنٹرول موازنہ — Epo
     if cat_rows:
         st.dataframe(pd.DataFrame(cat_rows), use_container_width=True, hide_index=True)
 
+    st.markdown(f"##### 🎯 Feed Arms vs CTRL (Same-Hour Excess R Only) — Epoch `{epoch_choice}` | Hash `{cur_hash}`")
+    st.caption("Arms are compared strictly by same-hour Excess T1 R over CTRL (never raw R across arms).")
 
-st.markdown(f"##### 🎯 Feed A/B/C Arms — Epoch {epoch_choice}| Hash{cur_hash} (Fresh Gates+Order vs Fresh Order Only vs Old vs CTRL)")
-    st.caption("feed_old vs feed_order = effect of ORDER only; feed_order vs feed = effect of GATES")
-    feed_comp_groups = [
-        ("🎯 Feed Top-N [fresh_v1: Gates + Order] (source='feed')", df[src_col == "feed"]),
+    ctrl_valid = df[(src_col == "CTRL") & (df["_b1"] != "") & (df["_r_t1"].notnull())]
+    ctrl_by_h = {h: float(g["_r_t1"].mean()) for h, g in ctrl_valid.groupby("_b1")}
+
+    arm_defs = [
+        ("🎯 Feed Fresh [fresh_v1: Gates + Order] (source='feed')", df[src_col == "feed"]),
         ("🧭 Feed Order Only [Old Gates + Fresh Order] (source='feed_order')", df[src_col == "feed_order"]),
         ("🕰️ Feed Old [Old Gates + Old Order] (source='feed_old')", df[src_col == "feed_old"]),
-        ("📋 Feed Rest (source='feed_rest', Ranks 4–6)", df[src_col == "feed_rest"]),
-        ("🎲 CTRL (10 Random Baseline)", df[src_col == "CTRL"]),
+        ("🏠 Feed Room [room_v1: hi24>=2.5, atr>=1.2, vol1h<=1.6] (source='feed_room')", df[src_col == "feed_room"]),
     ]
-    flags_col = df["flags"].astype(str)
-    for cat_key, cat_title in [
-        ("momentum", "Momentum"),
-        ("watchlist", "Watchlist"),
-        ("rs", "RS"),
-        ("top_movers", "Top Movers"),
-    ]:
-        feed_comp_groups.append(
-            (f"  ↳ Feed (Gates+Order): {cat_title}", df[(src_col == "feed") & (flags_col.str.contains(f"feed_cat_{cat_key}", na=False))])
-        )
-        feed_comp_groups.append(
-            (f"  ↳ Feed Order Only: {cat_title}", df[(src_col == "feed_order") & (flags_col.str.contains(f"feed_cat_{cat_key}", na=False))])
-        )
-        feed_comp_groups.append(
-            (f"  ↳ Feed Old: {cat_title}", df[(src_col == "feed_old") & (flags_col.str.contains(f"feed_cat_{cat_key}", na=False))])
-        )
+    arm_rows = []
+    for arm_lbl, arm_sub in arm_defs:
+        ex_st = _calc_arm_excess_vs_ctrl(arm_sub, ctrl_by_h)
+        row_a = {"Arm": arm_lbl}
+        row_a.update(ex_st)
+        arm_rows.append(row_a)
+    st.dataframe(pd.DataFrame(arm_rows), use_container_width=True, hide_index=True)
 
-    fc_rows = []
-    for fc_label, fc_sub in feed_comp_groups:
-        st_f = _calc_group_stats(fc_sub)
-        if st_f:
-            r_item = {"Cohort": fc_label}
-            r_item.update(st_f)
-            fc_rows.append(r_item)
-
-    if fc_rows:
-        st.dataframe(pd.DataFrame(fc_rows), use_container_width=True, hide_index=True)
-    else:
-        st.caption("ابھی تک Feed A/B/C بازوؤں کی بند ٹریڈز دستیاب نہیں۔")
-    st.markdown("##### 🛡️ BTC Tier تقسیم (Actionable vs Shadow vs CTRL — with R-Multiples)")
+    st.markdown(f"##### 🛡️ BTC Tier تقسیم — Epoch `{epoch_choice}` | Hash `{cur_hash}`")
     tier_col = df["btc_tier"].astype(str).str.upper().replace("", "UNKNOWN")
     tier_labels = [
         ("🟢 BULLISH", "BULLISH"),
@@ -286,8 +315,7 @@ st.markdown(f"##### 🎯 Feed A/B/C Arms — Epoch {epoch_choice}| Hash{cur_hash
         ("⚪ UNKNOWN (Legacy)", "UNKNOWN"),
     ]
     group_defs = [
-        ("Actionable", ~src_col.isin(["shadow", "CTRL", "feed", "feed_old", "feed_rest", "feed_old_rest"])),
-        ("Feed Top-N", src_col == "feed"),
+        ("Actionable", ~src_col.isin(excluded_cohorts)),
         ("Shadow", src_col == "shadow"),
         ("CTRL", src_col == "CTRL"),
     ]
@@ -303,19 +331,18 @@ st.markdown(f"##### 🎯 Feed A/B/C Arms — Epoch {epoch_choice}| Hash{cur_hash
 
     if tier_rows:
         st.dataframe(pd.DataFrame(tier_rows), use_container_width=True, hide_index=True)
-    else:
-        st.caption("ابھی تک کسی BTC Tier کی بند ٹریڈ دستیاب نہیں۔")
-
     with st.expander("📈 Optional What-If Equity Curve (R-Multiple Simulation)"):
         wc1, wc2 = st.columns([2, 2])
         whatif_grp = wc1.selectbox(
             "Select Cohort:",
-            ["Actionable (Excl. Shadow/CTRL/Feed)", "Feed Top-N Only", "Shadow Only", "CTRL Only"],
+            ["Actionable (Excl. Shadow/CTRL/Feed)", "Feed Fresh Only", "Feed Room Only", "Shadow Only", "CTRL Only"],
             key="audit_whatif_cohort"
         )
         whatif_risk = wc2.slider("Risk per Trade (% of Equity):", 0.1, 2.0, 0.5, 0.1, key="audit_whatif_risk")
-        if whatif_grp == "Feed Top-N Only":
+        if whatif_grp == "Feed Fresh Only":
             w_df = df[src_col == "feed"].copy()
+        elif whatif_grp == "Feed Room Only":
+            w_df = df[src_col == "feed_room"].copy()
         elif whatif_grp == "Shadow Only":
             w_df = df[src_col == "shadow"].copy()
         elif whatif_grp == "CTRL Only":
@@ -366,41 +393,23 @@ st.markdown(f"##### 🎯 Feed A/B/C Arms — Epoch {epoch_choice}| Hash{cur_hash
     sl_pct_non_exp = (sl_all / non_exp * 100.0) if non_exp > 0 else 0.0
     be_pct_non_exp = (be_all / non_exp * 100.0) if non_exp > 0 else 0.0
 
-    st.markdown(f"##### 📜 بند ٹریڈز کا خلاصہ اور تفصیلی ریکارڈ ({tot_all})")
+    st.markdown(f"##### 📜 بند ٹریڈز کا خلاصہ — Epoch `{epoch_choice}` | Hash `{cur_hash}` ({tot_all})")
     r_m1, r_m2, r_m3, r_m4 = st.columns(4)
-    r_m1.metric(
-        "کل بند ٹریڈز (Total)",
-        f"{tot_all}",
-        f"غیر ایکسپائرڈ: {non_exp} | ایکسپائرڈ: {exp_all} ({exp_pct_all:.1f}%)"
-    )
-    r_m2.metric(
-        "ٹارگٹ ہٹ (TP)",
-        f"{tp_all} ({tp_pct_all:.1f}%)",
-        f"غیر ایکسپائرڈ میں: {tp_pct_non_exp:.1f}% ({tp_all}/{non_exp})"
-    )
-    r_m3.metric(
-        "اسٹاپ لاس (SL)",
-        f"{sl_all} ({sl_pct_all:.1f}%)",
-        f"غیر ایکسپائرڈ میں: {sl_pct_non_exp:.1f}% ({sl_all}/{non_exp})"
-    )
-    r_m4.metric(
-        "بریک ایون (BE)",
-        f"{be_all} ({be_pct_all:.1f}%)",
-        f"غیر ایکسپائرڈ میں: {be_pct_non_exp:.1f}% ({be_all}/{non_exp})"
-    )
+    r_m1.metric("کل بند ٹریڈز", f"{tot_all}", f"حل شدہ: {non_exp} | ایکسپائرڈ: {exp_all} ({exp_pct_all:.1f}%)")
+    r_m2.metric("ٹارگٹ ہٹ (TP)", f"{tp_all} ({tp_pct_all:.1f}%)", f"حل شدہ میں: {tp_pct_non_exp:.1f}% ({tp_all}/{non_exp})")
+    r_m3.metric("اسٹاپ لاس (SL)", f"{sl_all} ({sl_pct_all:.1f}%)", f"حل شدہ میں: {sl_pct_non_exp:.1f}% ({sl_all}/{non_exp})")
+    r_m4.metric("بریک ایون (BE)", f"{be_all} ({be_pct_all:.1f}%)", f"حل شدہ میں: {be_pct_non_exp:.1f}% ({be_all}/{non_exp})")
 
-    with st.expander(f"📜 بند ٹریڈز کا تفصیلی ریکارڈ ({tot_all}) — TP: {tp_pct_all:.1f}% ({tp_pct_non_exp:.1f}% غیر ایکسپائرڈ) | SL: {sl_pct_all:.1f}% ({sl_pct_non_exp:.1f}% غیر ایکسپائرڈ)"):
+    with st.expander(f"📜 تفصیلی ریکارڈ ({tot_all}) — TP: {tp_pct_all:.1f}% ({tp_pct_non_exp:.1f}% حل شدہ) | SL: {sl_pct_all:.1f}% ({sl_pct_non_exp:.1f}% حل شدہ)"):
         c_disp = pd.DataFrame(index=df.index)
         c_disp["symbol"] = df["symbol"]
         c_disp["source"] = df["source"]
-        c_disp["eval"] = df["eval_version"].replace("", "—")
-        c_disp["passed"] = df["passed_filters"].replace("", "—")
-        c_disp["reason"] = df["filter_reason"].replace("", "—")
+        c_disp["epoch"] = df["rules_epoch"]
+        c_disp["hash"] = df["rules_hash"].replace("", "—")
         c_disp["btc"] = df["btc_state"]
         c_disp["btc_tier"] = df["btc_tier"].replace("", "—")
         c_disp["status"] = df["status"]
         c_disp["t1_status"] = df["t1_status"]
-        c_disp["t2_status"] = df["t2_status"]
         c_disp["T1_R"] = df["_r_t1"]
         c_disp["T2_R"] = df["_r_t2"]
         c_disp["pnl_%"] = pd.to_numeric(df["pnl_pct"], errors="coerce")
@@ -410,7 +419,7 @@ st.markdown(f"##### 🎯 Feed A/B/C Arms — Epoch {epoch_choice}| Hash{cur_hash
 
         sty = style_trades(
             c_disp,
-            status_pnl=[("status", "pnl_%"), ("t1_status", "pnl_%"), ("t2_status", "pnl_%")],
+            status_pnl=[("status", "pnl_%"), ("t1_status", "pnl_%")],
             pnl_cols=["pnl_%", "pnl_$"],
             lead_col="symbol", lead_pnl="pnl_%"
         )
