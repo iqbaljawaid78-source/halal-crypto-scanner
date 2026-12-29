@@ -44,6 +44,7 @@ def derive_rules_epoch(opened_at_str):
 def get_current_rules_hash():
     snap = {
         "MODEL_VERSION": getattr(engine, "MODEL_VERSION", "unknown"),
+        "BTC_TIER_PROFILE": getattr(engine, "BTC_TIER_PROFILE", "live"),
         "MOM_RSI_BAND": "62.0<=rsi15<=71.0",
         "MOM_VOL_15M_MIN": 2.0,
         "STD_VOL_15M_MIN": 1.2,
@@ -131,28 +132,28 @@ def _eval_slice(sl_df):
 def _chosen_vs_random_lines(closed_v3c):
     ctrl = closed_v3c[(closed_v3c["source"] == "CTRL") & (closed_v3c["_b1"] != "") & (closed_v3c["_r1"].notnull())]
     ctrl_by_h = {h: float(g["_r1"].mean()) for h, g in ctrl.groupby("_b1")}
-    out = [f"--- MODEL-CHOSEN vs RANDOM (same 1h block, epoch=v3c, CTRL hours={len(ctrl_by_h)}) ---"]
-    for arm_src, arm_lbl in [("feed", "feed(fresh)"), ("feed_order", "feed_order"), ("feed_old", "feed_old")]:
-        arm = closed_v3c[(closed_v3c["source"] == arm_src) & (closed_v3c["_b1"] != "") & (closed_v3c["_r1"].notnull())]
-        hrs_cov = int(arm["_b1"].nunique())
-        diffs, arm_r, ctrl_r = [], [], []
+    out = [f"--- ARMS vs CTRL (same 1h block excess R only, epoch=v3c, CTRL hrs={len(ctrl_by_h)}, closed={len(ctrl)}) ---"]
+    room_reg_dt = datetime(2026, 12, 29, 0, 0, 0, tzinfo=timezone.utc)
+    for arm_src, arm_lbl in [("feed", "feed(fresh)"), ("feed_order", "feed_order"), ("feed_old", "feed_old"), ("feed_room", "feed_room(2026-12-29+)")]:
+        arm = closed_v3c[(closed_v3c["source"] == arm_src) & (closed_v3c["_b1"] != "") & (closed_v3c["_r1"].notnull())].copy()
+        if arm_src == "feed_room" and not arm.empty:
+            arm = arm[[(_parse_iso_dt(x) or room_reg_dt) >= room_reg_dt for x in arm["opened_at"]]].copy()
+        closed_cnt = int(len(arm))
+        hrs_cov = int(arm["_b1"].nunique()) if not arm.empty else 0
+        diffs = []
         for h, g in arm.groupby("_b1"):
             if h in ctrl_by_h:
-                ar = float(g["_r1"].mean())
-                cr = ctrl_by_h[h]
-                diffs.append(ar - cr)
-                arm_r.append(ar)
-                ctrl_r.append(cr)
+                diffs.append(float(g["_r1"].mean()) - ctrl_by_h[h])
         n_m = len(diffs)
         if n_m >= 2:
             m_ex = float(np.mean(diffs))
             sd = float(np.std(diffs, ddof=1))
             ci = t_critical_95(n_m - 1) * (sd / math.sqrt(n_m))
-            out.append(f"{arm_lbl}: hrs={hrs_cov}, matched_1h={n_m}, armR={np.mean(arm_r):+.2f}R, ctrlR={np.mean(ctrl_r):+.2f}R, excess={m_ex:+.2f}R [{m_ex-ci:+.2f},{m_ex+ci:+.2f}]")
+            out.append(f"{arm_lbl}: closed={closed_cnt}, hrs={hrs_cov}, matched_1h={n_m}, excess_vs_CTRL={m_ex:+.2f}R [{m_ex-ci:+.2f},{m_ex+ci:+.2f}]")
         elif n_m == 1:
-            out.append(f"{arm_lbl}: hrs={hrs_cov}, matched_1h=1, armR={arm_r[0]:+.2f}R, ctrlR={ctrl_r[0]:+.2f}R, excess={diffs[0]:+.2f}R [insuff]")
+            out.append(f"{arm_lbl}: closed={closed_cnt}, hrs={hrs_cov}, matched_1h=1, excess_vs_CTRL={diffs[0]:+.2f}R [insuff]")
         else:
-            out.append(f"{arm_lbl}: hrs={hrs_cov}, matched_1h=0 (no closed rows yet)")
+            out.append(f"{arm_lbl}: closed={closed_cnt}, hrs={hrs_cov}, matched_1h=0 (no closed rows yet)")
     return out
 
 def build_feature_study_report():
@@ -189,7 +190,6 @@ def build_feature_study_report():
     if not agreed_feats:
         lines.append("AGREED features across all 4 slices (fit60%, eval40%, BULLISH, TIER1/TIER2): 0/11")
 
-    # 2x2 median split: hi24_dist_pct x rsi_15m
     h_vals = _num_series(sub, "hi24_dist_pct")
     r_vals = _num_series(sub, "rsi_15m")
     valid_2x2 = sub[h_vals.notnull() & r_vals.notnull()].copy()
