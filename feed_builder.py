@@ -527,7 +527,44 @@ def build_ranked_candidates(
         top_b_name, top_b_cnt = blockers.most_common(1)[0]
         funnel["top_blocker"] = f"{top_b_name} (removed {top_b_cnt} candidates)"
 
-    return fresh_rows + order_only_rows + old_rows, funnel
+    room_cands = []
+    for r in live_results:
+        if tier_u == "TIER3_CRASH":
+            break
+        if _fval(r.get("atr1h_pct"), 0.0) < 1.2:
+            continue
+        if _fval(r.get("hi24_dist_pct"), -99.0) < 2.5:
+            continue
+        if _fval(r.get("vol_ratio_1h"), 99.0) > 1.6:
+            continue
+        if _fval(r.get("rsi_15m"), 99.0) > 68.0:
+            continue
+        room_cands.append(r)
+
+    room_cands.sort(key=lambda x: (_fval(x.get("hi24_dist_pct"), 0.0), _fval(x.get("atr1h_pct"), 0.0)), reverse=True)
+    room_rows, seen_room = [], set()
+    for item in room_cands:
+        sym_u = str(item.get("symbol", "")).strip().upper()
+        if not sym_u or sym_u in seen_room:
+            continue
+        seen_room.add(sym_u)
+        if len(room_rows) >= 5:
+            break
+        rc = dict(item)
+        for p_col in ("entry", "sl", "t1", "t2", "tp1", "tp2", "price"):
+            if p_col in rc and rc[p_col] not in ("", None):
+                rc[p_col] = round_sig_price(rc[p_col], sig=6)
+        bf = str(item.get("flags", "")).strip()
+        rf = f"order=room_v1;room_rank_{len(room_rows) + 1}"
+        rc["feed_bucket"] = "feed_room"
+        rc["order_mode"] = "room_v1"
+        rc["flags"] = f"{bf};{rf}" if bf else rf
+        rc["scan_id"] = scan_id
+        rc["scan_time"] = scan_time_iso
+        rc["btc_tier"] = tier_u
+        room_rows.append(rc)
+
+    return fresh_rows + order_only_rows + old_rows + room_rows, funnel
 
 def _utc_6h_block(ts_str):
     try:
