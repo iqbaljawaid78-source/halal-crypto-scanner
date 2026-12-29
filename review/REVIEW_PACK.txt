@@ -1,4 +1,12 @@
 === 1. GIT LOG SINCE 2026-12-23 ===
+ebb9af7 Update feature_study.py
+cbac100 Update health_report.py
+03ca69c Update audit_view.py
+1eef167 Update feed_builder.py
+e45bfa9 Update paper_store.py
+415e911 Update scan_runner.py
+0408a54 Update engine.py
+9608d52 chore: update review/REVIEW_PACK.txt [skip ci]
 af0988a chore: update review/REVIEW_PACK.txt [skip ci]
 00fc20c Update audit_view.py
 d72f9f8 chore: update review/REVIEW_PACK.txt [skip ci]
@@ -96,10 +104,12 @@ d66259f Update paper_store.py
 5c881a6 Update feed_builder.py
 
 === 2. GIT DIFF --STAT SINCE 2026-12-23 ===
-audit_view.py          |  14 ++--
- feature_study.py       | 202 ++++++++++++++++++++++++-------------------------
- review/REVIEW_PACK.txt |  43 ++++++-----
- 3 files changed, 127 insertions(+), 132 deletions(-)
+audit_view.py    | 199 +++++++++++++++++++++++++++++--------------------------
+ feature_study.py |  28 ++++----
+ feed_builder.py  |  39 ++++++++++-
+ health_report.py |  12 +++-
+ paper_store.py   |   4 +-
+ 5 files changed, 167 insertions(+), 115 deletions(-)
 
 === 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
 --- engine.py (momentum eligibility) ---
@@ -118,7 +128,8 @@ app.py:82:        with st.container(border=True):
 app.py:349:                with st.container(border=True):
 app.py:427:                    with st.container(border=True):
 feed_builder.py:335:            order_flag = f"order={order_tag}"
-feed_builder.py:607:        & (flags_s.str.contains("order=fresh_v1", na=False))
+feed_builder.py:558:        rf = f"order=room_v1;room_rank_{len(room_rows) + 1}"
+feed_builder.py:644:        & (flags_s.str.contains("order=fresh_v1", na=False))
 mobile_view.py:112:            container_ctx = st.container(border=True)
 mobile_view.py:209:                with st.container(border=True):
 mobile_view.py:261:                with st.container(border=True):
@@ -132,19 +143,10 @@ review/REVIEW_PACK.txt:119:app.py:427:                    with st.container(bord
 review/REVIEW_PACK.txt:120:feed_builder.py:335:            order_flag = f"order={order_tag}"
 review/REVIEW_PACK.txt:121:feed_builder.py:607:        & (flags_s.str.contains("order=fresh_v1", na=False))
 review/REVIEW_PACK.txt:122:mobile_view.py:112:            container_ctx = st.container(border=True)
-review/REVIEW_PACK.txt:123:mobile_view.py:209:                with st.container(border=True):
 headless import streamlit: 0 hits (CLEAN)
 
 === 5. PY_COMPILE & TEST OUTPUT ===
-py_compile: audit_view.py: Sorry: IndentationError: unexpected indent (audit_view.py, line 212)
-test_output:
-REPRODUCED FAILING SHAPE: AttributeError: 'list' object has no attribute 'get'
-FIXED UNPACKING OUTPUT: top_rows=1, funnel_WATCH={'eligible': 1, 'passed': 1, 'written': 1, 'drop_reasons': {}}
-PASS Case 1: Synthetic candidates written (3 rows, coins=['SOL', 'AVAX', 'NEAR'], ranks=['1', '2', '3']).
-PASS Case 2: Empty feed wrote 0 rows and cleared previous rows.
-PASS Case 3: TIER3_CRASH produced 0 rows and cleared stale entries.
-PASS Case 4: category_stats includes only order=fresh_v1 rows and excludes legacy unflagged feed rows.
-PASS Case 5: RS wired on 1h candles (eligible=2, passed=1, written=['STRONG_RS']).
-PASS Case 6: A/B deduplicated rows verified (ترتیب: تازگی (تجرباتی): flags=order=fresh_v1;feed_cat_momentum;feed_rank_1;feed_cat_top_movers;feed_rank_1).
-PASS Case 7: All lists least-extended-first verified -> feed={'momentum': ['MOM_EARLY', 'MOM_LATE'], 'watchlist': ['WL_FRESH', 'WL_EXT'], 'rs': ['RS_FAST6', 'RS_SLOW6'], 'top_movers': ['TM_NEAR', 'TM_FAR']}, practice_mom=['MOM_EARLY', 'MOM_LATE'], building_mom=['RS_SLOW6', 'TM_FAR', 'WL_EXT']
-ALL STEP 1 SYNTHETIC TESTS PASSED.
+py_compile: scan_runner.py:   File "scan_runner.py", line 87
+    batch_stats = {
+                  ^
+SyntaxError: '{' was never closed
