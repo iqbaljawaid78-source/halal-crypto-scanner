@@ -1,4 +1,9 @@
 === 1. GIT LOG SINCE 2026-12-23 ===
+8cd79b4 Update feature_study.py
+ab6a57c Update feature_study.py
+dd2e2e3 Update audit_view.py
+2dcc97b Update feature_study.py
+0468e54 chore: update review/REVIEW_PACK.txt [skip ci]
 fd52684 Update paper_store.py
 de34c9d chore: update review/REVIEW_PACK.txt [skip ci]
 b4cfb47 chore: update review/REVIEW_PACK.txt [skip ci]
@@ -88,25 +93,12 @@ de1420e Update scan_runner.py
 ce4143e Update engine.py
 88610b7 Update ui_layout.py
 8a88be3 Update mobile_view.py
-e0204b2 Update app.py
-290e942 Update paper_store.py
-3567d59 Update CHANGELOG.md
-33aaa48 Update audit_view.py
-23b8685 Update mobile_view.py
-f16ae6b Update run_cron.py
-5768588 Update scan_runner.py
-e2392b8 Update app.py
-29e9cab Update refresh_trades.yml
-56091b2 Create run_cron.py
-2f9e58b Create test_feed_step1.py
-5c1c8d1 Update paper_store.py
-35c6c7d Update feed_builder.py
-badd495 Update feed_builder.py
 
 === 2. GIT DIFF --STAT SINCE 2026-12-23 ===
-paper_store.py         | 43 +++++++++++++++++++++----------------------
- review/REVIEW_PACK.txt | 30 ++++++++++++++++--------------
- 2 files changed, 37 insertions(+), 36 deletions(-)
+audit_view.py          |  16 +++++-
+ feature_study.py       | 149 ++++++++++++++++++++++++++++++++++++-------------
+ review/REVIEW_PACK.txt |  53 +++++++++---------
+ 3 files changed, 150 insertions(+), 68 deletions(-)
 
 === 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
 --- engine.py (momentum eligibility) ---
@@ -132,14 +124,14 @@ mobile_view.py:261:                with st.container(border=True):
 mobile_view.py:281:                with st.container(border=True):
 paper_store.py:596:        if p.startswith("order="):
 paper_store.py:598:    return "order=legacy"
-review/REVIEW_PACK.txt:130:CHANGELOG.md:6:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
-review/REVIEW_PACK.txt:131:app.py:82:        with st.container(border=True):
-review/REVIEW_PACK.txt:132:app.py:349:                with st.container(border=True):
-review/REVIEW_PACK.txt:133:app.py:427:                    with st.container(border=True):
-review/REVIEW_PACK.txt:134:feed_builder.py:335:            order_flag = f"order={order_tag}"
-review/REVIEW_PACK.txt:135:feed_builder.py:607:        & (flags_s.str.contains("order=fresh_v1", na=False))
-review/REVIEW_PACK.txt:136:mobile_view.py:112:            container_ctx = st.container(border=True)
-review/REVIEW_PACK.txt:137:mobile_view.py:209:                with st.container(border=True):
+review/REVIEW_PACK.txt:123:CHANGELOG.md:6:3. A/B Logging & Sheet Row-Growth Estimate: Logs fresh_v1 top 3 per category as source="feed" (flags="order=fresh_v1;...") and old ordering top 3 as source="feed_old" (flags="order=old;..."), deduplicated per coin per scan; capped shadow at 8 rows. Updated hourly row-growth estimate: up to ~35–42 rows/hour max (~850–1,000 rows/day, ~25,000–30,000 rows/month before 4h cooldown deduplication, typically ~18–26 rows/hour in live runs).
+review/REVIEW_PACK.txt:124:app.py:82:        with st.container(border=True):
+review/REVIEW_PACK.txt:125:app.py:349:                with st.container(border=True):
+review/REVIEW_PACK.txt:126:app.py:427:                    with st.container(border=True):
+review/REVIEW_PACK.txt:127:feed_builder.py:335:            order_flag = f"order={order_tag}"
+review/REVIEW_PACK.txt:128:feed_builder.py:607:        & (flags_s.str.contains("order=fresh_v1", na=False))
+review/REVIEW_PACK.txt:129:mobile_view.py:112:            container_ctx = st.container(border=True)
+review/REVIEW_PACK.txt:130:mobile_view.py:209:                with st.container(border=True):
 headless import streamlit: 0 hits (CLEAN)
 
 === 5. PY_COMPILE & TEST OUTPUT ===
