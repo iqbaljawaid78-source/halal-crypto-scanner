@@ -1,3 +1,14 @@
+## 2026-12-29 — Experimental Arm `feed_room` (`order=room_v1`), Apps Script Watchdog & Rules Epoch `v3c`
+- **New Experimental Arm `feed_room` (`order=room_v1`) Registered & Frozen (2026-12-29):**
+  - Candidates: all scanned live coins (`live_results`).
+  - Gates (frozen hypotheses from prior data; must not be tuned until >= 30 six-hour blocks exist after 2026-12-29): `atr1h_pct >= 1.2`, `hi24_dist_pct >= 2.5`, `vol_ratio_1h <= 1.6`, `rsi_15m <= 68.0`.
+  - Ordering & Logging: sorted by `hi24_dist_pct` desc, then `atr1h_pct` desc; up to 5 per scan, `source="feed_room"`, `flags="order=room_v1;room_rank_X"`, 4h cooldown per `(symbol, source, order_tag)`, deduplicated per scan.
+  - Evaluation rule: evaluated ONLY on rows opened after `2026-12-29T00:00:00Z`, strictly via same-hour Excess T1 R over `CTRL` (95% t-interval per 6h block, split by BTC tier group).
+- **Apps Script Watchdog (`Code.gs`):**
+  - Note: A workflow-based "fail red" watchdog cannot alert when the external trigger itself is dead; Apps Script now validates the constructed GitHub dispatch URL, retries twice (`60s` apart), emails on non-2xx responses via `MailApp`, and checks the `scans` tab (`SpreadsheetApp`, read-only) to email once per 6h if the last `cron` row is older than 2 hours.
+- **Dependencies & BTC Tier Config:**
+  - Streamlit Cloud uses `requirements.txt`; `run_cron` workflow uses `requirements-cron.txt` (with fallback to `pandas numpy requests gspread google-auth`) because `numpy==2.5.5` requires Python >= 3.12 while the runner uses Python 3.11.
+  - Added `BTC_TIER_PROFILE` (`"live"` vs `"approved"`) in `engine.py` without changing live behavior; switching to `"approved"` will set `rules_epoch = "v3d"`.
 Round 7 Step 1B — Experimental Freshness Ordering (fresh_v1), 15m/1h Logging Columns & A/B Cohort Pre-Registration
 Files Changed: engine.py, paper_store.py, feed_builder.py, scan_runner.py, paper_ui.py, .github/scripts/run_cron.py, test_feed_step1.py, .github/workflows/refresh_trades.yml, .github/workflows/import_history.yml, helpers.py, CHANGELOG.md
 Exact Changes:
