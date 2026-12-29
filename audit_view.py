@@ -113,7 +113,19 @@ def render_audit(closed_df):
         )
 
     df = df[df["model_version"].astype(str) == ver_choice].copy()
-
+    from health_report import derive_rules_epoch
+    df["rules_epoch"] = [derive_rules_epoch(x) for x in df["opened_at"]]
+    epoch_choice = st.radio(
+        "🧬 Rules Epoch (opened_at):",
+        ["v3b (2026-12-20+)", "v3a (Before 2026-12-20)", "All Epochs"],
+        index=0,
+        horizontal=True,
+        key="audit_rules_epoch_filter"
+    )
+    if epoch_choice.startswith("v3b"):
+        df = df[df["rules_epoch"] == "v3b"].copy()
+    elif epoch_choice.startswith("v3a"):
+        df = df[df["rules_epoch"] == "v3a"].copy()
     now = datetime.now(timezone.utc)
     cutoff_map = {
         "1 دن (24h)": now - timedelta(days=1),
@@ -224,7 +236,7 @@ def render_audit(closed_df):
         st.dataframe(pd.DataFrame(cat_rows), use_container_width=True, hide_index=True)
 
 
-    st.markdown("##### 🎯 Feed A/B/C Arms: Fresh Gates+Order vs Fresh Order Only vs Old vs CTRL")
+    st.markdown(f"##### 🎯 Feed A/B/C Arms — Epoch `{epoch_choice}` (Fresh Gates+Order vs Fresh Order Only vs Old vs CTRL)")
     st.caption("feed_old vs feed_order = effect of ORDER only; feed_order vs feed = effect of GATES")
     feed_comp_groups = [
         ("🎯 Feed Top-N [fresh_v1: Gates + Order] (source='feed')", df[src_col == "feed"]),
