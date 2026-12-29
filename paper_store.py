@@ -25,8 +25,7 @@ LATEST_FEED_FILE = "latest_feed.csv"
 CAT_STATS_FILE = "category_stats.csv"
 
 COLS = [
-    "id", "symbol", "exchange", "source",     "id", "symbol", "exchange", "source", "model_version", "eval_version", "rules_hash", "scan_id",
-
+    "id", "symbol", "exchange", "source", "model_version", "eval_version", "rules_hash", "scan_id",
     "opened_at", "entry", "sl", "t1", "t2", "exit_target", "est_hours", "est_hours_alt",
     "score_n", "score_pts", "tier", "btc_state", "btc_tier", "override",
     "vol_ratio", "vol_ratio_1h", "vol_pct_1h",
@@ -94,7 +93,6 @@ def _col_letter(n):
         n, rem = divmod(n - 1, 26)
         res = chr(65 + rem) + res
     return res
-
 def _get_gsheet_creds():
     url = os.environ.get("GSHEET_URL", "").strip()
     raw_sa = os.environ.get("GCP_SERVICE_ACCOUNT", "").strip()
@@ -127,6 +125,7 @@ def get_storage_status():
     if url and info:
         return True, "Storage: Google Sheets"
     return False, "Storage: temporary local file (data is lost on restart)"
+
 def _gsheet_retry(fn, retries=3):
     for attempt in range(retries + 1):
         try:
@@ -253,6 +252,7 @@ def load(force_refresh=False):
     _READ_CACHE["ts"] = now_s
     _READ_CACHE["df"] = norm
     return norm.copy()
+
 def load_scans():
     is_gs, _ = get_storage_status()
     if is_gs:
@@ -280,7 +280,6 @@ def load_scans():
         except Exception:
             pass
     return pd.DataFrame(columns=SCAN_COLS)
-
 def get_last_btc_tier(force_refresh=False):
     now_s = time.time()
     if not force_refresh and _SCAN_TIER_CACHE["ts"] > 0 and (now_s - _SCAN_TIER_CACHE["ts"]) < READ_CACHE_TTL:
@@ -521,7 +520,6 @@ def apply_merge_restore(uploaded_df):
         merged = new_df if curr_df.empty else pd.concat([curr_df, new_df], ignore_index=True)
         _save_local(merged)
     return True, f"کامیابی سے {stats['new_rows']} نئی قطاریں شامل ہو گئیں ({stats['skipped_dups']} ڈپلیکیٹس نظرانداز ہوئیں)۔"
-
 def _find_repairable_btc_tiers(df):
     sdf = load_scans()
     scan_tier_map = {}
@@ -583,6 +581,21 @@ def repair_unknown_btc_tiers():
                 batch_payload.append({
                     "range": f"A{row_idx}:{end_col_let}{row_idx}",
                     "values": [[str(upd.get(h, "")) for h in headers]]
+                })
+        if batch_payload:
+            _gsheet_retry(lambda: ws.batch_update(batch_payload, value_input_option="RAW"))
+        _clear_read_cache()
+    else:
+        _save_local(df)
+
+    return len(updated_by_id), f"Repaired {len(updated_by_id)} rows via exact scan_id ({unmatched} rows kept as UNKNOWN)."
+
+def _extract_order_tag(flags_str):
+    for part in str(flags_str or "").split(";"):
+        p = part.strip()
+        if p.startswith("order="):
+            return p
+    return "order=legacy"
 def _build_trade_row(sig, source, capital, fee_pct, override_used, scan_id, now_dt, row_id):
     raw_tier = str(sig.get("btc_tier", "")).strip().upper()
     if raw_tier not in VALID_BTC_TIERS:
@@ -605,20 +618,6 @@ def _build_trade_row(sig, source, capital, fee_pct, override_used, scan_id, now_
         "source": str(source).strip(), "model_version": str(sig.get("model_version", MODEL_VERSION)),
         "eval_version": "",
         "rules_hash": r_hash,
-        "scan_id": final_scan_id,
-def _build_trade_row(sig, source, capital, fee_pct, override_used, scan_id, now_dt, row_id):
-    raw_tier = str(sig.get("btc_tier", "")).strip().upper()
-    if raw_tier not in VALID_BTC_TIERS:
-        raise ValueError(f"Missing valid btc_tier on signal for {sig.get('symbol')} (got '{raw_tier}')")
-
-    ov_val = sig.get("override_tag") or ("ON" if override_used else "OFF")
-    final_scan_id = str(scan_id or sig.get("scan_id", ""))
-    row = {c: "" for c in COLS}
-    row.update({
-        "id": row_id,
-        "symbol": str(sig["symbol"]).strip(), "exchange": str(sig["exchange"]),
-        "source": str(source).strip(), "model_version": str(sig.get("model_version", MODEL_VERSION)),
-        "eval_version": "",
         "scan_id": final_scan_id,
         "opened_at": now_dt.isoformat(),
         "entry": str(sig["entry"]), "sl": str(sig["sl"]),
@@ -682,7 +681,7 @@ def add_trades_batch_detailed(items, capital, fee_pct, override_used=False, scan
         "skipped_invalid": 0,
         "skipped_cooldown": 0,
         "skipped_details": [],
-        "by_source": {"actionable": 0, "shadow": 0, "CTRL": 0, "feed": 0, "feed_old": 0, "feed_rest": 0},
+        "by_source": {"actionable": 0, "shadow": 0, "CTRL": 0, "feed": 0, "feed_order": 0, "feed_old": 0, "feed_rest": 0},
     }
     if not items:
         return stats
@@ -696,7 +695,7 @@ def add_trades_batch_detailed(items, capital, fee_pct, override_used=False, scan
         for _, r in df.iterrows():
             sym = str(r.get("symbol", "")).strip()
             src = str(r.get("source", "")).strip()
-            otag = _extract_order_tag(r.get("flags", "")) if src == "feed" else ""
+            otag = _extract_order_tag(r.get("flags", "")) if src in ("feed", "feed_order") else ""
             key = (sym, src, otag)
             info_str = f"source={src},{otag or 'none'},opened_at={r.get('opened_at', '')}"
             if str(r.get("status", "")).strip() == "OPEN":
@@ -712,7 +711,7 @@ def add_trades_batch_detailed(items, capital, fee_pct, override_used=False, scan
     for idx, (sig, source) in enumerate(items):
         sym = str(sig.get("symbol", "")).strip()
         src = str(source).strip()
-        otag = _extract_order_tag(sig.get("flags", "")) if src == "feed" else ""
+        otag = _extract_order_tag(sig.get("flags", "")) if src in ("feed", "feed_order") else ""
         key = (sym, src, otag)
         if key in existing_open or key in recent_pairs:
             stats["skipped_cooldown"] += 1
