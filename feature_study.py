@@ -44,7 +44,6 @@ def derive_rules_epoch(opened_at_str):
 def get_current_rules_hash():
     snap = {
         "MODEL_VERSION": getattr(engine, "MODEL_VERSION", "unknown"),
-        "BTC_TIER_PROFILE": getattr(engine, "BTC_TIER_PROFILE", "live"),
         "MOM_RSI_BAND": "62.0<=rsi15<=71.0",
         "MOM_VOL_15M_MIN": 2.0,
         "STD_VOL_15M_MIN": 1.2,
