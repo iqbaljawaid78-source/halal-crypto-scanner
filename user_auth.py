@@ -138,23 +138,23 @@ def update_customer_plan_or_status(username, new_plan=None, new_status=None, res
 def authenticate_customer(username, plain_password):
     u_clean = str(username or "").strip().lower()
     if not u_clean or not plain_password:
-        return False, "یوزر نیم اور پاس ورڈ درج کریں۔", None
+        return False, "Please enter username and password.", None
 
     df = load_users()
     if df.empty:
-        return False, "غلط یوزر نیم یا پاس ورڈ۔", None
+        return False, "Invalid username or password.", None
 
     mask = df["username"].astype(str).str.strip().str.lower() == u_clean
     if not mask.any():
-        return False, "غلط یوزر نیم یا پاس ورڈ۔", None
+        return False, "Invalid username or password.", None
 
     row = df[mask].iloc[0].to_dict()
     if not _verify_password(plain_password, row.get("password_hash", "")):
-        return False, "غلط یوزر نیم یا پاس ورڈ۔", None
+        return False, "Invalid username or password.", None
 
     st_val = str(row.get("status", "ACTIVE")).strip().upper()
     if st_val != "ACTIVE":
-        return False, "آپ کا اکاؤنٹ فی الحال غیر فعال (Suspended) ہے۔ ایڈمن سے رابطہ کریں۔", None
+        return False, "Your account is currently suspended. Contact Academy Support.", None
 
     exp_str = str(row.get("expires_at", "")).strip()
     days_left = 0
@@ -165,10 +165,15 @@ def authenticate_customer(username, plain_password):
                 exp_dt = exp_dt.replace(tzinfo=timezone.utc)
             now_dt = datetime.now(timezone.utc)
             if now_dt > exp_dt:
-                return False, f"آپ کے پلان ({row.get('plan', 'FREE')}) کی مدت ختم ہو چکی ہے۔ تجدید کے لیے رابطہ کریں۔", None
+                return False, f"Your plan ({row.get('plan', 'FREE')}) has expired. Contact support to renew.", None
             days_left = max(0, (exp_dt - now_dt).days)
         except Exception:
             pass
+
+    row["days_left"] = days_left
+    row["plan_rules"] = get_plan_rules(row.get("plan", "FREE"))
+    return True, "Login successful!", row
+
 def change_customer_password(username, old_password, new_password):
     u_clean = str(username or "").strip().lower()
     if len(str(new_password or "")) < 4:
@@ -185,7 +190,3 @@ def change_customer_password(username, old_password, new_password):
     df.at[idx, "password_hash"] = _hash_password(new_password)
     _save_all_users(df)
     return True, "Password updated successfully."
-
-    row["days_left"] = days_left
-    row["plan_rules"] = get_plan_rules(row.get("plan", "FREE"))
-    return True, "لاگ اِن کامیاب!", row
