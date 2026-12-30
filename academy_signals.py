@@ -1,7 +1,82 @@
 import streamlit as st
-import pandas as pd
 import paper_store as ps
 from plans_config import get_plan_rules
+
+ACADEMY_CARD_CSS = """
+<style>
+.acad-card {
+    background: linear-gradient(145deg, #111827 0%, #0b1120 100%);
+    border: 1px solid rgba(212, 175, 55, 0.35);
+    border-left: 4px solid #d4af37;
+    border-radius: 12px;
+    padding: 16px 20px;
+    margin-bottom: 16px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.acad-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+}
+.acad-coin {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: #f8fafc;
+}
+.acad-badge {
+    background: rgba(212, 175, 55, 0.16);
+    color: #facc15;
+    border: 1px solid rgba(212, 175, 55, 0.4);
+    padding: 3px 10px;
+    border-radius: 20px;
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+.acad-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-bottom: 12px;
+}
+.acad-box {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 8px;
+    padding: 8px 12px;
+}
+.acad-lbl {
+    font-size: 0.72rem;
+    color: #94a3b8;
+    text-transform: uppercase;
+}
+.acad-val {
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: #f1f5f9;
+    margin-top: 2px;
+}
+.acad-lesson {
+    background: rgba(16, 185, 129, 0.08);
+    border-left: 3px solid #10b981;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    color: #e2e8f0;
+    margin-bottom: 6px;
+}
+.acad-be {
+    background: rgba(245, 158, 11, 0.08);
+    border-left: 3px solid #f59e0b;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 0.83rem;
+    color: #fde68a;
+}
+</style>
+"""
 
 def _classify_signal_bucket(row_dict):
     src = str(row_dict.get("source", "")).strip().upper()
@@ -13,40 +88,43 @@ def _classify_signal_bucket(row_dict):
     if "feed_cat_rs" in flg or src == "RS":
         return "rs"
     return "optimal"
-
 def _educational_touch_text(bucket, entry_p, sl_p, t1_p, t2_p):
     risk_pct = abs((entry_p - sl_p) / entry_p * 100.0) if entry_p > 0 else 1.5
     t1_gain = abs((t1_p - entry_p) / entry_p * 100.0) if entry_p > 0 else 1.4
+    t2_gain = abs((t2_p - entry_p) / entry_p * 100.0) if entry_p > 0 else 2.0
+    rr_ratio = round(t2_gain / risk_pct, 1) if risk_pct > 0 else 1.5
+
     if bucket == "momentum":
-        setup_title = "⚡ Momentum Breakout Structure (مومنٹم بریک آؤٹ)"
+        setup_title = "⚡ Momentum Breakout Structure"
         lesson = (
-            "قیمت نے حالیہ مزاحمت (Resistance) کو تیز خریداری کے دباؤ کے ساتھ توڑا ہے۔ "
-            "تعلیمی اصول: بریک آؤٹ کے فوراً بعد پوری رقم نہ لگائیں؛ سپورٹ برقرار رہنے کی تصدیق کریں۔"
+            "قیمت نے حالیہ مزاحمت (Resistance) کو تیز خریداری کے دباؤ کے ساتھ عبور کیا ہے۔ "
+            "تعلیمی اصول: بریک آؤٹ کی تصدیق کے بعد منظم پوزیشن سائز کے ساتھ مشق کریں۔"
         )
     elif bucket == "top_movers":
-        setup_title = "🚀 High-Volume Trend Continuation (رجحان کا تسلسل)"
+        setup_title = "🚀 High-Volume Trend Continuation"
         lesson = (
-            "یہ کوائن مارکیٹ کی مجموعی رفتار سے بہتر کارکردگی دکھا رہا ہے۔ "
-            "تعلیمی اصول: تیز حرکت والے کوائنز میں اسٹاپ لاس کا فاصلہ نظم و ضبط سے برقرار رکھیں۔"
+            "یہ کوائن مارکیٹ کی مجموعی رفتار سے نمایاں برتری دکھا رہا ہے۔ "
+            "تعلیمی اصول: تیز حرکت والے کوائنز میں اسٹاپ لاس کا نظم و ضبط سب سے اہم ہے۔"
         )
     elif bucket == "rs":
-        setup_title = "🧭 BTC-Independent Relative Strength (بی ٹی سی سے آزاد مضبوطی)"
+        setup_title = "🧭 BTC-Independent Relative Strength"
         lesson = (
-            "جب بٹ کوائن دباؤ میں ہو تب بھی یہ کوائن اپنی سپورٹ بچائے ہوئے ہے۔ "
-            "تعلیمی اصول: مارکیٹ سنبھلتے ہی ایسے مضبوط کوائنز عموماً پہلے ردِعمل دیتے ہیں۔"
+            "مارکیٹ کے دباؤ کے باوجود یہ کوائن اپنی سپورٹ سطح برقرار رکھے ہوئے ہے۔ "
+            "تعلیمی اصول: ایسے کوائنز مارکیٹ سنبھلنے پر عموماً تیز ردِعمل دکھاتے ہیں۔"
         )
     else:
-        setup_title = "🎯 Optimal Multi-Timeframe Alignment (متوازن بریک آؤٹ زون)"
+        setup_title = "🎯 Optimal Multi-Timeframe Alignment"
         lesson = (
             "مختصر اور درمیانی دورانیے کے چارٹس ایک ہی مثبت سمت میں ہم آہنگ ہیں۔ "
-            "تعلیمی اصول: یہ سیٹ اپ صبر اور منظم رسک مینجمنٹ کی مشق کے لیے موزوں ہے۔"
+            "تعلیمی اصول: صبر اور متوازن رسک مینجمنٹ کی مشق کے لیے موزوں کیس اسٹڈی۔"
         )
 
     be_rule = (
-        f"🛡️ بریک ایون (Break-Even) مشق: ابتدائی رسک تقریباً {risk_pct:.2f}% ہے۔ "
-        f"جب قیمت ہدف 1 (+{t1_gain:.2f}%) کے قریب پہنچے تو اپنا Stop-Loss اوپر لا کر انٹری قیمت (${entry_p:,.5f}) پر رکھنے کی مشق کریں۔"
+        f"🛡️ Break-Even & Risk Lesson (R:R ≈ 1 : {rr_ratio}): ابتدائی رسک {risk_pct:.2f}% ہے — "
+        f"جب قیمت ہدف 1 (+{t1_gain:.2f}%) کے قریب پہنچے تو Stop-Loss اوپر لا کر انٹری قیمت (${entry_p:,.5f}) پر منتقل کرنے کی مشق کریں۔"
     )
-    return setup_title, lesson, be_rule
+    return setup_title, lesson, be_rule, rr_ratio
+
 def get_daily_plan_signals(plan_code, allowed_coins_set=None):
     rules = get_plan_rules(plan_code)
     quotas = rules.get("daily_quotas", {"optimal": 1, "top_movers": 1, "momentum": 1, "rs": 0})
@@ -70,25 +148,26 @@ def get_daily_plan_signals(plan_code, allowed_coins_set=None):
         seen_syms.add(sym)
         buckets[b].append(r.to_dict())
 
-    ordered = buckets["optimal"] + buckets["momentum"] + buckets["top_movers"] + buckets["rs"]
-    return ordered
+    return buckets["optimal"] + buckets["momentum"] + buckets["top_movers"] + buckets["rs"]
 
 def render_educational_signals_tab(plan_code, allowed_coins):
+    st.markdown(ACADEMY_CARD_CSS, unsafe_allow_html=True)
     rules = get_plan_rules(plan_code)
     quotas = rules.get("daily_quotas", {})
-    st.subheader("📡 روزانہ تعلیمی سیٹ اپس (Educational Setups — No Internal Formulas)")
+
+    st.markdown("#### 📡 روزانہ تعلیمی کیس اسٹڈیز (Live Educational Case Studies)")
     st.caption(
         f"آپ کے پلان ({rules['label']}) کا روزانہ کوٹہ: "
-        f"Optimal={quotas.get('optimal', 0)} | Momentum={quotas.get('momentum', 0)} | "
-        f"Top Movers={quotas.get('top_movers', 0)} | BTC-Independent={quotas.get('rs', 0)}"
+        f"Optimal={quotas.get('optimal', 0)} · Momentum={quotas.get('momentum', 0)} · "
+        f"Top Movers={quotas.get('top_movers', 0)} · BTC-Independent={quotas.get('rs', 0)}"
     )
 
     if not rules.get("has_rs"):
-        st.info("💡 **BTC-Independent Relative Strength** سگنلز اور لامحدود روزانہ سیٹ اپس **Monthly Pro ($50)** اور **Yearly VIP ($500)** پلانز میں دستیاب ہیں۔")
+        st.info("💡 **BTC-Independent Relative Strength** کیس اسٹڈیز اور لامحدود روزانہ سیٹ اپس **Monthly Pro ($50)** اور **Yearly VIP ($500)** پلانز میں کھلتے ہیں۔")
 
     sigs = get_daily_plan_signals(plan_code, allowed_coins_set=set(allowed_coins))
     if not sigs:
-        st.info("ابھی کوئی تازہ تعلیمی سیٹ اپ دستیاب نہیں ہے—تھوڑی دیر بعد دوبارہ چیک کریں۔")
+        st.info("ابھی کوئی تازہ تعلیمی کیس اسٹڈی دستیاب نہیں ہے—تھوڑی دیر بعد دوبارہ چیک کریں۔")
         return
 
     for idx, s in enumerate(sigs, start=1):
@@ -105,20 +184,24 @@ def render_educational_signals_tab(plan_code, allowed_coins):
             continue
 
         b = _classify_signal_bucket(s)
-        title, lesson, be_rule = _educational_touch_text(b, entry_p, sl_p, t1_p, t2_p)
+        title, lesson, be_rule, rr_ratio = _educational_touch_text(b, entry_p, sl_p, t1_p, t2_p)
         btc_t = str(s.get("btc_tier", "BULLISH")).strip().upper()
-        regime_txt = "🟢 سازگار مارکیٹ ماحول" if btc_t == "BULLISH" else "🟡 محتاط مارکیٹ ماحول (کم پوزیشن سائز رکھیں)"
+        regime_badge = "🟢 سازگار مارکیٹ ماحول" if btc_t == "BULLISH" else "🟡 محتاط مارکیٹ ماحول"
 
-        with st.container(border=True):
-            c1, c2 = st.columns([3, 1.5])
-            c1.markdown(f"#### #{idx} · **{sym}/USDT** ({exch}) — {title}")
-            c2.markdown(f"**{regime_txt}**")
-
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("📍 مجوزہ انٹری زون", f"${entry_p:,.5f}")
-            m2.metric("🛑 اسٹاپ لاس زون", f"${sl_p:,.5f}")
-            m3.metric("🎯 تعلیمی ہدف 1 (T1)", f"${t1_p:,.5f}")
-            m4.metric("🏆 تعلیمی ہدف 2 (T2)", f"${t2_p:,.5f}")
-
-            st.caption(f"**📖 تعلیمی تجزیہ:** {lesson}")
-            st.caption(be_rule)
+        card_html = f"""
+        <div class="acad-card">
+            <div class="acad-header">
+                <div class="acad-coin">#{idx} · {sym}/USDT <span style="font-size:0.82rem;color:#94a3b8;">({exch} Spot)</span> — <span style="color:#facc15;font-size:0.95rem;">{title}</span></div>
+                <div class="acad-badge">{regime_badge} · R:R 1:{rr_ratio}</div>
+            </div>
+            <div class="acad-grid">
+                <div class="acad-box"><div class="acad-lbl">📍 Entry Practice Zone</div><div class="acad-val">${entry_p:,.5f}</div></div>
+                <div class="acad-box"><div class="acad-lbl">🛑 Stop-Loss Zone</div><div class="acad-val" style="color:#f87171;">${sl_p:,.5f}</div></div>
+                <div class="acad-box"><div class="acad-lbl">🎯 Target 1 (Break-Even)</div><div class="acad-val" style="color:#34d399;">${t1_p:,.5f}</div></div>
+                <div class="acad-box"><div class="acad-lbl">🏆 Target 2 (Extended)</div><div class="acad-val" style="color:#fbbf24;">${t2_p:,.5f}</div></div>
+            </div>
+            <div class="acad-lesson"><strong>📖 Breakout & Structure Note:</strong> {lesson}</div>
+            <div class="acad-be">{be_rule}</div>
+        </div>
+        """
+        st.markdown(card_html, unsafe_allow_html=True)
