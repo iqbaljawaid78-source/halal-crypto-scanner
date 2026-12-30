@@ -1,4 +1,5 @@
 === 1. GIT LOG SINCE 2026-12-23 ===
+781db07 chore: update review/REVIEW_PACK.txt [skip ci]
 9e923e6 chore: update review/REVIEW_PACK.txt [skip ci]
 3dff619 chore: update review/REVIEW_PACK.txt [skip ci]
 40ea928 chore: update review/REVIEW_PACK.txt [skip ci]
@@ -116,10 +117,59 @@ aa473a7 Update scan_runner.py
 744376a Update paper_store.py
 2aba6b0 Update engine.py
 0c3fc99 Update test_feed_step1.py
+4c8241d Update helpers.py
+f42a682 Create import_history.yml
+3794884 Update test_feed_step1.py
+bbd7248 Update feed_builder.py
+b8b8dd7 Update refresh_trades.yml
+e4d6835 Update feed_builder.py
+c220feb Update test_feed_step1.py
+e1bfda0 Update CHANGELOG.md
+0d958ef Update refresh_trades.yml
+f2aef6a Update test_feed_step1.py
+b6136a7 Update run_cron.py
+a907302 Update scan_runner.py
+d66259f Update paper_store.py
+5c881a6 Update feed_builder.py
+9186523 Update ui_layout.py
+7dbd715 Update engine.py
+3957509 Update engine.py
+01b9568 Update ui_layout.py
+b117592 Update app.py
+de1420e Update scan_runner.py
+ce4143e Update engine.py
+88610b7 Update ui_layout.py
+8a88be3 Update mobile_view.py
+e0204b2 Update app.py
+290e942 Update paper_store.py
+3567d59 Update CHANGELOG.md
+33aaa48 Update audit_view.py
+23b8685 Update mobile_view.py
+f16ae6b Update run_cron.py
+5768588 Update scan_runner.py
+e2392b8 Update app.py
+29e9cab Update refresh_trades.yml
+56091b2 Create run_cron.py
+2f9e58b Create test_feed_step1.py
+5c1c8d1 Update paper_store.py
+35c6c7d Update feed_builder.py
+badd495 Update feed_builder.py
+4f68365 Update feed_builder.py
+16d77ec Update refresh_trades.yml
+60bdbe6 Update paper_store.py
+9dffd67 Create feed_builder.py
+9093595 Update top_movers.py
+0c74ea9 Update top_movers.py
+d4ab495 Update top_movers.py
+2142ccd Update top_movers.py
+fe336f5 Update top_movers.py
+ce07d90 Update top_movers.py
+11cc9e0 Update top_movers.py
+c03e63c Update app.py
 
 === 2. GIT DIFF --STAT SINCE 2026-12-23 ===
-review/REVIEW_PACK.txt | 44 ++++++++++++++++++--------------------------
- 1 file changed, 18 insertions(+), 26 deletions(-)
+review/REVIEW_PACK.txt | 21 +++++++++++----------
+ 1 file changed, 11 insertions(+), 10 deletions(-)
 
 === 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
 --- engine.py (momentum eligibility) ---
