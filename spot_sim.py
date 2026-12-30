@@ -30,27 +30,83 @@ FEE_RATE = 0.001
 def get_live_spot_price(symbol, exchange="Binance"):
     sym = str(symbol or "").strip().upper()
     ex = str(exchange or "Binance").strip()
-    try:
-        if ex == "Binance":
-            u = "https://api.binance" + f".com/api/v3/ticker/price?symbol={sym}USDT"
-            r = requests.get(u, timeout=5)
-            if r.status_code == 200:
-                return float(r.json()["price"])
-        elif ex == "KuCoin":
-            u = "https://api.kucoin" + f".com/api/v1/market/orderbook/level1?symbol={sym}-USDT"
-            r = requests.get(u, timeout=5)
-            if r.status_code == 200:
-                d = r.json().get("data") or {}
-                if d.get("price"):
-                    return float(d["price"])
-        elif ex == "MEXC":
-            u = "https://api.mexc" + f".com/api/v3/ticker/price?symbol={sym}USDT"
-            r = requests.get(u, timeout=5)
-            if r.status_code == 200:
-                return float(r.json()["price"])
-    except Exception:
-        pass
+    urls = []
+    if ex == "KuCoin":
+        urls = [
+            ("kucoin", "https://api.kucoin" + f".com/api/v1/market/orderbook/level1?symbol={sym}-USDT"),
+            ("binance", "https://api.binance" + f".com/api/v3/ticker/price?symbol={sym}USDT"),
+            ("binance_us", "https://api.binance" + f".us/api/v3/ticker/price?symbol={sym}USDT"),
+        ]
+    elif ex == "MEXC":
+        urls = [
+            ("mexc", "https://api.mexc" + f".com/api/v3/ticker/price?symbol={sym}USDT"),
+            ("binance", "https://api.binance" + f".com/api/v3/ticker/price?symbol={sym}USDT"),
+            ("kucoin", "https://api.kucoin" + f".com/api/v1/market/orderbook/level1?symbol={sym}-USDT"),
+        ]
+    else:
+        urls = [
+            ("binance", "https://api.binance" + f".com/api/v3/ticker/price?symbol={sym}USDT"),
+            ("binance_us", "https://api.binance" + f".us/api/v3/ticker/price?symbol={sym}USDT"),
+            ("kucoin", "https://api.kucoin" + f".com/api/v1/market/orderbook/level1?symbol={sym}-USDT"),
+            ("mexc", "https://api.mexc" + f".com/api/v3/ticker/price?symbol={sym}USDT"),
+        ]
+
+    for src, u in urls:
+        try:
+            r = requests.get(u, timeout=4)
+            if r.status_code != 200:
+                continue
+            js = r.json()
+            if src == "kucoin":
+                p = float((js.get("data") or {}).get("price") or 0.0)
+            else:
+                p = float(js.get("price") or 0.0)
+            if p > 0:
+                return p
+        except Exception:
+            continue
     return 0.0
+
+def get_spot_chart_df(symbol, exchange="Binance", interval="1h", limit=72):
+    sym = str(symbol or "").strip().upper()
+    ex = str(exchange or "Binance").strip()
+    klines_urls = []
+    if ex == "MEXC":
+        klines_urls = [
+            "https://api.mexc" + f".com/api/v3/klines?symbol={sym}USDT&interval={interval}&limit={limit}",
+            "https://api.binance" + f".com/api/v3/klines?symbol={sym}USDT&interval={interval}&limit={limit}",
+            "https://api.binance" + f".us/api/v3/klines?symbol={sym}USDT&interval={interval}&limit={limit}",
+        ]
+    else:
+        klines_urls = [
+            "https://api.binance" + f".com/api/v3/klines?symbol={sym}USDT&interval={interval}&limit={limit}",
+            "https://api.binance" + f".us/api/v3/klines?symbol={sym}USDT&interval={interval}&limit={limit}",
+            "https://api.mexc" + f".com/api/v3/klines?symbol={sym}USDT&interval={interval}&limit={limit}",
+        ]
+
+    for u in klines_urls:
+        try:
+            r = requests.get(u, timeout=5)
+            if r.status_code != 200:
+                continue
+            raw = r.json()
+            if not isinstance(raw, list) or len(raw) < 5:
+                continue
+            rows = []
+            for k in raw:
+                ts = datetime.fromtimestamp(int(k[0]) / 1000.0, tz=timezone.utc)
+                rows.append({
+                    "Time": ts.strftime("%m-%d %H:%M"),
+                    "Open": float(k[1]),
+                    "High": float(k[2]),
+                    "Low": float(k[3]),
+                    "Close": float(k[4]),
+                    "Volume": float(k[5]),
+                })
+            return pd.DataFrame(rows)
+        except Exception:
+            continue
+    return pd.DataFrame()
 
 def load_sim_orders():
     is_gs, _ = ps.get_storage_status()
