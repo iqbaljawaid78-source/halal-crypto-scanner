@@ -17,10 +17,12 @@ from spot_sim import (
 
 def _get_portal_css(theme_mode="Dark"):
     is_light = str(theme_mode).strip().lower() == "light"
+    if is_light:def _get_portal_css(theme_mode="Dark"):
+    is_light = str(theme_mode).strip().lower() == "light"
     if is_light:
         theme_css = """
         .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"], section.main {
-            background-color: #f1f5f9 !important;
+            background-color: #f8fafc !important;
             color: #0f172a !important;
         }
         div[data-testid="stMetric"] {
@@ -35,7 +37,7 @@ def _get_portal_css(theme_mode="Dark"):
         """
     else:
         theme_css = """
-        .stApp, [data-testid="stAppViewContainer"], section.main {
+        .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"], section.main {
             background-color: #0b0e11 !important;
             color: #eaecef !important;
         }
@@ -44,6 +46,14 @@ def _get_portal_css(theme_mode="Dark"):
             border: 1px solid #2b3139 !important;
             border-radius: 10px !important;
             padding: 10px !important;
+        }
+        [data-testid="stMetricValue"] { color: #ffffff !important; }
+        [data-testid="stMetricLabel"], p, label, h1, h2, h3, h4, span, div {
+            color: #eaecef !important;
+        }
+        input, select, textarea {
+            background-color: #1e2329 !important;
+            color: #ffffff !important;
         }
         """
 
@@ -84,47 +94,173 @@ def _get_portal_css(theme_mode="Dark"):
         border-radius: 6px;
         padding: 7px 12px;
         font-size: 0.76rem;
-        color: #94a3b8 !important;
+        color: #cbd5e1 !important;
         margin-bottom: 12px;
     }}
     </style>
     """
 def _render_live_exchange_widget(symbol, exchange, tf_sel, theme_mode="Dark"):
-    ex_map = {"Binance": "BINANCE", "KuCoin": "KUCOIN", "MEXC": "MEXC"}
-    tv_ex = ex_map.get(exchange, "BINANCE")
-    tf_map = {"15m": "15", "1h": "60", "4h": "240"}
-    tv_tf = tf_map.get(tf_sel, "60")
-    tv_theme = "light" if str(theme_mode).strip().lower() == "light" else "dark"
+    is_light = str(theme_mode).strip().lower() == "light"
+    bg_c = "#ffffff" if is_light else "#0b0e11"
+    grid_c = "#e2e8f0" if is_light else "#1e2329"
+    txt_c = "#0f172a" if is_light else "#eaecef"
+    sym_low = str(symbol or "BTC").strip().lower()
+    sym_up = sym_low.upper()
 
     widget_html = f"""
-    <div style="border-radius:12px; overflow:hidden; border:1px solid #2b3139; margin-bottom:10px;">
-      <div id="tv_chart_box" style="height:470px; width:100%;"></div>
+    <div style="background:{bg_c}; border:1px solid #2b3139; border-radius:12px; padding:10px; font-family:sans-serif; color:{txt_c};">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; padding:0 6px;">
+        <div>
+          <strong style="font-size:15px;">{sym_up}/USDT · {exchange} ({tf_sel})</strong>
+          <span id="live_badge" style="margin-left:8px; font-size:11px; background:#0ecb8122; color:#0ecb81; border:1px solid #0ecb81; padding:2px 7px; border-radius:10px;">● LIVE FEED</span>
+        </div>
+        <div style="font-size:13px;">
+          Live: <strong id="live_px" style="font-size:16px; color:#f0b90b;">Loading...</strong>
+          <span style="margin-left:10px; color:#f0b90b;">EMA(20): <b id="ema_val">—</b></span>
+          <span style="margin-left:10px; color:#a855f7;">RSI(14): <b id="rsi_val">—</b></span>
+        </div>
+      </div>
+      <canvas id="klineCanvas" width="900" height="390" style="width:100%; height:390px; display:block;"></canvas>
     </div>
-    <script type="text/javascript" src="https://tradingview.com"></script>
-    <script type="text/javascript">
-      new TradingView.widget({{
-        "autosize": true,
-        "symbol": "{tv_ex}:{symbol}USDT",
-        "interval": "{tv_tf}",
-        "timezone": "Etc/UTC",
-        "theme": "{tv_theme}",
-        "style": "1",
-        "locale": "en",
-        "toolbar_bg": "#0b0e11",
-        "enable_publishing": false,
-        "hide_top_toolbar": false,
-        "hide_legend": false,
-        "save_image": false,
-        "studies": [
-          "MAExp@tv-basicstudies",
-          "RSI@tv-basicstudies",
-          "Volume@tv-basicstudies"
-        ],
-        "container_id": "tv_chart_box"
-      }});
+    <script>
+    (function() {{
+      const sym = "{sym_low}";
+      const symUp = "{sym_up}";
+      const tf = "{tf_sel}";
+      const bg = "{bg_c}";
+      const grid = "{grid_c}";
+      const txt = "{txt_c}";
+      const canvas = document.getElementById("klineCanvas");
+      const ctx = canvas.getContext("2d");
+      let candles = [];
+
+      function calcEMA(arr, p) {{
+        const k = 2 / (p + 1);
+        let ema = [arr[0]];
+        for (let i = 1; i < arr.length; i++) ema.push(arr[i] * k + ema[i - 1] * (1 - k));
+        return ema;
+      }}
+
+      function calcRSI(arr, p) {{
+        let rsi = new Array(arr.length).fill(50);
+        let gains = 0, losses = 0;
+        for (let i = 1; i <= p && i < arr.length; i++) {{
+          let d = arr[i] - arr[i - 1];
+          if (d >= 0) gains += d; else losses -= d;
+        }}
+        let avgG = gains / p, avgL = losses / p;
+        for (let i = p + 1; i < arr.length; i++) {{
+          let d = arr[i] - arr[i - 1];
+          avgG = (avgG * (p - 1) + (d > 0 ? d : 0)) / p;
+          avgL = (avgL * (p - 1) + (d < 0 ? -d : 0)) / p;
+          let rs = avgL === 0 ? 100 : avgG / avgL;
+          rsi[i] = 100 - (100 / (1 + rs));
+        }}
+        return rsi;
+      }}
+
+      function draw() {{
+        if (!candles.length) return;
+        const W = canvas.width = canvas.offsetWidth || 900;
+        const H = canvas.height = 390;
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H);
+
+        const padL = 10, padR = 68, pTop = 10, pBot = 240;
+        const vTop = 250, vBot = 295, rTop = 305, rBot = 378;
+        const chartW = W - padL - padR;
+
+        ctx.strokeStyle = grid;
+        ctx.lineWidth = 1;
+        [pTop, 125, pBot, vBot, rTop, 341, rBot].forEach(y => {{
+          ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+        }});
+
+        let minP = Math.min(...candles.map(c => c.l));
+        let maxP = Math.max(...candles.map(c => c.h));
+        let padP = (maxP - minP) * 0.08 || maxP * 0.002;
+        minP -= padP; maxP += padP;
+        const maxV = Math.max(...candles.map(c => c.v)) || 1;
+
+        const closes = candles.map(c => c.c);
+        const ema20 = calcEMA(closes, 20);
+        const rsi14 = calcRSI(closes, 14);
+
+        const step = chartW / candles.length;
+        const bw = Math.max(3, step * 0.68);
+        const yP = p => pTop + (maxP - p) / (maxP - minP) * (pBot - pTop);
+
+        candles.forEach((c, i) => {{
+          const x = padL + i * step + step / 2;
+          const up = c.c >= c.o;
+          const col = up ? "#0ecb81" : "#f6465d";
+          ctx.strokeStyle = col;
+          ctx.fillStyle = col;
+          ctx.beginPath(); ctx.moveTo(x, yP(c.h)); ctx.lineTo(x, yP(c.l)); ctx.stroke();
+          const y1 = yP(Math.max(c.o, c.c));
+          const y2 = yP(Math.min(c.o, c.c));
+          ctx.fillRect(x - bw / 2, y1, bw, Math.max(1.5, y2 - y1));
+
+          const vh = (c.v / maxV) * (vBot - vTop);
+          ctx.globalAlpha = 0.65;
+          ctx.fillRect(x - bw / 2, vBot - vh, bw, vh);
+          ctx.globalAlpha = 1.0;
+        }});
+
+        ctx.strokeStyle = "#f0b90b";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ema20.forEach((v, i) => {{
+          const x = padL + i * step + step / 2;
+          if (i === 0) ctx.moveTo(x, yP(v)); else ctx.lineTo(x, yP(v));
+        }});
+        ctx.stroke();
+
+        ctx.strokeStyle = "#a855f7";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        rsi14.forEach((v, i) => {{
+          const x = padL + i * step + step / 2;
+          const yr = rTop + (100 - v) / 100 * (rBot - rTop);
+          if (i === 0) ctx.moveTo(x, yr); else ctx.lineTo(x, yr);
+        }});
+        ctx.stroke();
+
+        const last = candles[candles.length - 1];
+        ctx.fillStyle = txt;
+        ctx.font = "11px monospace";
+        ctx.fillText(maxP.toFixed(4), W - padR + 5, pTop + 10);
+        ctx.fillText(last.c.toFixed(4), W - padR + 5, yP(last.c) + 4);
+        ctx.fillText(minP.toFixed(4), W - padR + 5, pBot);
+        ctx.fillText("RSI 70", W - padR + 5, rTop + 12);
+        ctx.fillText("RSI 30", W - padR + 5, rBot);
+
+        document.getElementById("live_px").textContent = "$" + last.c.toFixed(5);
+        document.getElementById("ema_val").textContent = "$" + ema20[ema20.length - 1].toFixed(5);
+        document.getElementById("rsi_val").textContent = rsi14[rsi14.length - 1].toFixed(1);
+      }}
+
+      fetch("https://api.binance" + ".com/api/v3/klines?symbol=" + symUp + "USDT&interval=" + tf + "&limit=65")
+        .then(r => r.json())
+        .then(rows => {{
+          candles = rows.map(k => ({{ o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] }}));
+          draw();
+          const ws = new WebSocket("wss://stream.binance" + ".com:9443/ws/" + sym + "usdt@kline_" + tf);
+          ws.onmessage = ev => {{
+            const msg = JSON.parse(ev.data);
+            if (!msg.k) return;
+            const k = msg.k;
+            const bar = {{ o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v }};
+            if (k.x) {{ candles.push(bar); if (candles.length > 75) candles.shift(); }}
+            else {{ candles[candles.length - 1] = bar; }}
+            draw();
+          }};
+        }})
+        .catch(() => {{ document.getElementById("live_px").textContent = "Feed unavailable"; }});
+    }})();
     </script>
     """
-    components.html(widget_html, height=485)
+    components.html(widget_html, height=445)
 
 def render_learner_portal(user_info):
     if "acad_theme" not in st.session_state:
