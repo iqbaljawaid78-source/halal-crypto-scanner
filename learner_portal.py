@@ -1,6 +1,6 @@
 import pandas as pd
 import streamlit as st
-from plans_config import EDUCATIONAL_DISCLAIMER, get_plan_rules
+from plans_config import EDUCATIONAL_DISCLAIMER, PLANS_CONFIG, get_plan_rules
 from ui_layout import HALAL_COINS_LIST
 from user_auth import update_customer_plan_or_status
 from academy_signals import render_educational_signals_tab
@@ -13,8 +13,44 @@ from spot_sim import (
     cancel_sim_order,
 )
 
+PORTAL_HEADER_CSS = """
+<style>
+.acad-banner {
+    background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, #111827 100%);
+    border: 1px solid rgba(212, 175, 55, 0.45);
+    border-radius: 14px;
+    padding: 18px 24px;
+    margin-bottom: 12px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+.acad-banner-title {
+    font-size: 1.55rem;
+    font-weight: 800;
+    background: linear-gradient(90deg, #fde047, #d4af37, #fef08a);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin: 0;
+}
+.acad-banner-sub {
+    color: #cbd5e1;
+    font-size: 0.92rem;
+    margin-top: 4px;
+}
+.acad-disc {
+    background: rgba(15, 23, 42, 0.85);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    border-left: 3px solid #d4af37;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 0.80rem;
+    color: #94a3b8;
+    margin-bottom: 16px;
+}
+</style>
+"""
+
 def render_learner_portal(user_info):
-    st.warning(EDUCATIONAL_DISCLAIMER)
+    st.markdown(PORTAL_HEADER_CSS, unsafe_allow_html=True)
 
     uname = str(user_info.get("username", "")).strip().lower()
     plan_code = str(user_info.get("plan", "FREE")).strip().upper()
@@ -27,39 +63,50 @@ def render_learner_portal(user_info):
 
     usdt_avail, locked_usdt, holdings, u_orders = get_user_portfolio(uname)
 
-    h1, h2, h3 = st.columns([3.5, 1, 1])
+    h1, h2, h3 = st.columns([4, 1, 1])
     with h1:
-        st.title("🎓 Halal Spot Trading Academy")
-        st.caption(f"خوش آمدید **{user_info.get('full_name', uname)}** | {rules['label']}")
+        st.markdown(
+            f"""
+            <div class="acad-banner">
+                <div class="acad-banner-title">◈ SHARIAH SPOT TRADING ACADEMY</div>
+                <div class="acad-banner-sub">طالب علم: <strong>{user_info.get('full_name', uname)}</strong> · فعال پلان: <span style="color:#facc15;font-weight:700;">{rules['label']}</span></div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
     with h2:
+        st.write("")
         if st.button("🔄 قیمتیں تازہ کریں", key="learner_sync_btn", use_container_width=True):
             st.rerun()
     with h3:
+        st.write("")
         if st.button("🚪 لاگ آؤٹ", key="learner_logout_btn", use_container_width=True):
             st.session_state["auth_role"] = None
             st.session_state["learner_user"] = None
             st.rerun()
 
+    st.markdown(f'<div class="acad-disc">{EDUCATIONAL_DISCLAIMER}</div>', unsafe_allow_html=True)
+
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("💰 دستیاب USDT", f"${usdt_avail:,.2f}", f"آرڈرز میں مقفل: ${locked_usdt:,.2f}")
-    m2.metric("📦 فعال پلان", rules["price_label"], f"{days_left} دن باقی")
-    m3.metric("🏦 ایکسچینجز", ", ".join(rules["exchanges"]))
-    m4.metric("💼 مشق والیٹ حد", f"${rules['virtual_capital']:,.0f}", f"کل آرڈرز: {len(u_orders)}")
+    m1.metric("💰 دستیاب مشق بیلنس", f"${usdt_avail:,.2f}", f"آرڈرز میں مقفل: ${locked_usdt:,.2f}")
+    m2.metric("📦 فعال سبسکرپشن", rules["price_label"], f"{days_left} دن باقی")
+    m3.metric("🏦 ایکسچینج فیڈز", ", ".join(rules["exchanges"]))
+    m4.metric("💼 کل مشق والیٹ حد", f"${rules['virtual_capital']:,.0f}", f"کل آرڈرز: {len(u_orders)}")
 
     all_coins = [c.strip().upper() for c in HALAL_COINS_LIST.split(",") if c.strip()]
     allowed_coins = all_coins[: int(rules["max_coins"])]
 
-    tab_sigs, tab_sim, tab_hold, tab_audit, tab_rules = st.tabs([
-        "📡 تعلیمی سگنلز (Setups)",
+    tab_sigs, tab_sim, tab_hold, tab_audit, tab_lessons, tab_plans = st.tabs([
+        "📡 تعلیمی کیس اسٹڈیز",
         f"💱 ${rules['virtual_capital']:,.0f} اسپاٹ ڈیسک",
-        f"💼 میرے کوائنز اور آرڈرز ({len(holdings)})",
+        f"💼 ہولڈنگز اور آرڈرز ({len(holdings)})",
         "📊 میرا ٹریکر اور آڈٹ",
-        "🪙 حلال فہرست و اصول",
+        "🎓 اکیڈمی نصاب و اسباق",
+        "💎 پلانز اور اپ گریڈ",
     ])
 
     with tab_sigs:
         render_educational_signals_tab(plan_code, allowed_coins)
-
     with tab_sim:
         b_col, s_col = st.columns(2)
         with b_col:
@@ -83,6 +130,7 @@ def render_learner_portal(user_info):
                     st.rerun()
                 else:
                     st.error(msg)
+
         with s_col:
             st.markdown("#### 🔴 دستی فروخت (Manual Sell Spot)")
             if not holdings:
@@ -124,7 +172,7 @@ def render_learner_portal(user_info):
                         st.error(msg)
 
     with tab_hold:
-        st.subheader("💼 موجودہ کوائن ہولڈنگز (Spot Holdings)")
+        st.markdown("#### 💼 موجودہ کوائن ہولڈنگز (Spot Holdings)")
         if holdings:
             h_rows = []
             for (ex_n, sym_n), hv in holdings.items():
@@ -145,7 +193,7 @@ def render_learner_portal(user_info):
         else:
             st.info("کوئی کوائن ہولڈنگ موجود نہیں۔")
 
-        st.subheader("📜 کھلے اور مکمل آرڈرز (Order History)")
+        st.markdown("#### 📜 کھلے اور مکمل آرڈرز (Order History)")
         if not u_orders.empty:
             open_ords = u_orders[u_orders["status"].astype(str).str.upper() == "OPEN"]
             if not open_ords.empty:
@@ -162,7 +210,7 @@ def render_learner_portal(user_info):
             st.info("ابھی تک کوئی آرڈر نہیں لگایا گیا۔")
 
     with tab_audit:
-        st.subheader("📊 میرا تعلیمی سگنل ٹریکر اور آڈٹ (My Performance Audit)")
+        st.markdown("#### 📊 میرا تعلیمی سگنل ٹریکر اور آڈٹ (Personal Performance Audit)")
         if u_orders.empty:
             st.info("ابھی تک آپ کا کوئی مشق آرڈر ریکارڈ نہیں ہوا۔ اسپاٹ ڈیسک سے پہلی ٹریڈ شروع کریں!")
         else:
@@ -193,20 +241,38 @@ def render_learner_portal(user_info):
 
         if rules.get("can_reset_wallet"):
             st.divider()
-            if st.button(f"🔄 والیٹ دوبارہ ${rules['virtual_capital']:,.0f} پر ری سیٹ کریں", key="learner_reset_wal_btn"):
+            if st.button(f"🔄 مشق والیٹ دوبارہ ${rules['virtual_capital']:,.0f} پر ری سیٹ کریں", key="learner_reset_wal_btn"):
                 ok_r, msg_r = update_customer_plan_or_status(uname, reset_wallet=True)
                 (st.success if ok_r else st.error)(msg_r)
                 st.rerun()
 
-    with tab_rules:
-        st.subheader("🪙 آپ کے پلان کے مطابق حلال اسپاٹ کوائنز")
-        st.write(", ".join(allowed_coins))
-        if len(allowed_coins) < len(all_coins):
-            st.warning(f"فری پلان میں ٹاپ {len(allowed_coins)} کوائنز شامل ہیں۔ مکمل {len(all_coins)} کوائنز کے لیے Monthly یا Yearly پلان درکار ہے۔")
+    with tab_lessons:
+        st.markdown("#### 🎓 اکیڈمی نصاب و اسباق (Interactive Spot Curriculum)")
+        with st.expander("📘 سبق 1: حلال اسپاٹ بمقابلہ حرام لیوریج و فیوچرز", expanded=True):
+            st.write("حلال اسپاٹ ٹریڈنگ میں آپ حقیقی اثاثے (کوائن) کی ملکیت خریدتے ہیں، نہ کہ قرض یا سود پر مبنی فیوچرز معاہدے۔ اس اکیڈمی میں صرف 100% اسپاٹ خرید و فروخت سکھائی جاتی ہے۔")
+        with st.expander("📗 سبق 2: بریک آؤٹ اسٹرکچر (Breakout Structure) کی پہچان"):
+            st.write("جب قیمت کسی مضبوط مزاحمتی سطح کو بہتر والیوم کے ساتھ عبور کرتی ہے تو بریک آؤٹ بنتا ہے۔ ہمیشہ تصدیق شدہ بند کینڈل کے بعد انٹری کی مشق کریں۔")
+        with st.expander("📙 سبق 3: بریک ایون (Break-Even) اور اسٹاپ لاس کا نظم و ضبط"):
+            st.write("ہر ٹریڈ میں داخل ہوتے ہی سب سے پہلے Stop-Loss آرڈر لگائیں۔ جب قیمت ہدف 1 کے قریب پہنچے تو Stop-Loss اوپر لا کر انٹری قیمت پر رکھیں تاکہ سرمایہ محفوظ ہو جائے۔")
         st.divider()
-        st.subheader("📖 حلال اسپاٹ ٹریڈنگ کے بنیادی اصول (تعلیمی رہنمائی)")
-        st.markdown(
-            "- **صرف اسپاٹ (Spot Only):** صرف حقیقی کوائن کی خرید و فروخت، کوئی لیوریج یا فیوچرز نہیں۔\n"
-            "- **بریک آؤٹ اور بریک ایون:** ہمیشہ تصدیق شدہ بریک آؤٹ پر داخل ہوں اور ہدف 1 کے قریب اسٹاپ لاس انٹری پر لائیں۔\n"
-            "- **دستی سیل آرڈر:** خریداری کے بعد ہمیشہ اپنا منافع کا ہدف (Limit Sell) اور نقصان کی حد (Stop-Loss) خود لگائیں۔"
+        st.markdown(f"**🪙 آپ کے پلان میں دستیاب حلال اسپاٹ کوائنز ({len(allowed_coins)}):**")
+        st.write(", ".join(allowed_coins))
+
+    with tab_plans:
+        st.markdown("#### 💎 تعلیمی اکیڈمی پلانز اور سبسکرپشن (Academy Plans)")
+        st.caption("اپنی سیکھنے کی رفتار کے مطابق پلان منتخب کریں — تمام پلانز خالص تعلیمی و مشق کے مقاصد کے لیے ہیں۔")
+        p_rows = []
+        for pk, pv in PLANS_CONFIG.items():
+            p_rows.append({
+                "Plan": pv["label"],
+                "Fee / Duration": pv["price_label"],
+                "Practice Wallet": f"${pv['virtual_capital']:,.0f}",
+                "Exchanges": ", ".join(pv["exchanges"]),
+                "Order Types": ", ".join(pv["order_types"]),
+                "Details": pv["description"],
+            })
+        st.dataframe(pd.DataFrame(p_rows), use_container_width=True, hide_index=True)
+        st.info(
+            "💳 **سبسکرپشن فعال یا اپ گریڈ کرنے کا طریقہ:** "
+            "اپنا یوزر نیم اور مطلوبہ پلان کا نام اکیڈمی سپورٹ / آفیشل پیمنٹ لنک کے ذریعے بھیجیں—تصدیق ہوتے ہی آپ کا اکاؤنٹ اپ گریڈ کر دیا جائے گا۔"
         )
