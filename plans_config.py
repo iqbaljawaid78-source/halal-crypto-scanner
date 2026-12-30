@@ -1,13 +1,13 @@
 EDUCATIONAL_DISCLAIMER = (
-    "📚 تعلیمی و تربیتی ماحول (Educational Sandbox Only): "
-    "یہ پلیٹ فارم صرف حلال اسپاٹ مارکیٹ کے اصول، بریک آؤٹ اسٹرکچر، رسک مینجمنٹ اور دستی آرڈر لگانے کا طریقہ سکھانے کے لیے ہے۔ "
-    "اس میں شامل تمام تعلیمی سیٹ اپس اور ورچوئل والیٹ محض سیکھنے کے لیے ہیں — انہیں مالی مشورہ یا پیشہ ورانہ ضمانت نہ سمجھا جائے۔"
+    "📚 Educational & Simulation Sandbox Only: "
+    "This academy teaches Shariah-compliant spot market principles, breakout structure, risk management, "
+    "and manual order execution using virtual practice funds. Nothing here is financial advice or a profit guarantee."
 )
 
 PLANS_CONFIG = {
     "FREE": {
-        "label": "🆓 فری تعلیمی پلان (Free — 7 Days)",
-        "price_label": "Free (7 Days)",
+        "label": "🆓 Free Trial (7 Days)",
+        "price_label": "Free · 7 Days",
         "duration_days": 7,
         "virtual_capital": 300.0,
         "max_coins": 20,
@@ -17,10 +17,10 @@ PLANS_CONFIG = {
         "has_rs": False,
         "has_audit": False,
         "can_reset_wallet": False,
-        "description": "$300 مشق والیٹ | روزانہ 3 تعلیمی سیٹ اپس (1 Optimal + 1 Top Mover + 1 Momentum) | Binance اسپاٹ۔",
+        "description": "$300 Practice Wallet · 3 Daily Case Studies (1 Optimal + 1 Top Mover + 1 Momentum) · Binance Spot.",
     },
     "MONTHLY_20": {
-        "label": "📅 ماہانہ اسٹارٹر ($20 / Month)",
+        "label": "📅 Monthly Starter ($20 / Month)",
         "price_label": "$20 / Month",
         "duration_days": 30,
         "virtual_capital": 500.0,
@@ -31,10 +31,10 @@ PLANS_CONFIG = {
         "has_rs": False,
         "has_audit": True,
         "can_reset_wallet": True,
-        "description": "$500 مشق والیٹ | روزانہ 15 سیٹ اپس (5 Optimal + 5 Top Movers + 5 Momentum) | تینوں ایکسچینجز + Limit/Stop-Loss۔",
+        "description": "$500 Practice Wallet · 15 Daily Case Studies (5 Optimal + 5 Top Movers + 5 Momentum) · All 3 Exchanges + Limit/Stop-Loss.",
     },
     "MONTHLY_50": {
-        "label": "🚀 ماہانہ پرو ($50 / Month)",
+        "label": "🚀 Monthly Pro ($50 / Month)",
         "price_label": "$50 / Month",
         "duration_days": 30,
         "virtual_capital": 1000.0,
@@ -45,10 +45,10 @@ PLANS_CONFIG = {
         "has_rs": True,
         "has_audit": True,
         "can_reset_wallet": True,
-        "description": "$1,000 مشق والیٹ | لامحدود سیٹ اپس + BTC-Independent Strength | تینوں ایکسچینجز + مکمل ذاتی آڈٹ۔",
+        "description": "$1,000 Practice Wallet · Unlimited Case Studies + BTC-Independent Strength · All 3 Exchanges + Personal Audit.",
     },
     "YEARLY_500": {
-        "label": "🏆 سالانہ وی آئی پی ($500 / Year)",
+        "label": "🏆 Yearly VIP ($500 / Year)",
         "price_label": "$500 / Year",
         "duration_days": 365,
         "virtual_capital": 5000.0,
@@ -59,7 +59,7 @@ PLANS_CONFIG = {
         "has_rs": True,
         "has_audit": True,
         "can_reset_wallet": True,
-        "description": "$5,000 مشق والیٹ | سال بھر لامحدود سیٹ اپس + BTC-Independent Strength | تینوں ایکسچینجز + مکمل تعلیمی آڈٹ۔",
+        "description": "$5,000 Practice Wallet · Full-Year Unlimited Case Studies + BTC-Independent Strength · All 3 Exchanges + Full Audit.",
     },
 }
 
