@@ -46,13 +46,13 @@ def _get_portal_css(theme_mode="Dark"):
             padding: 10px !important;
         }
         [data-testid="stMetricValue"] { color: #ffffff !important; }
-        [data-testid="stMetricLabel"], p, label, h1, h2, h3, h4, span, div {
-            color: #eaecef !important;
-        }
-        input, select, textarea {
-            background-color: #1e2329 !important;
-            color: #ffffff !important;
-        }
+        [data-testid="stMetricLabel"] { color: #848e9c !important; }
+        p, label, h1, h2, h3, h4, span { color: #eaecef !important; }
+        button[data-baseweb="tab"] { color: #94a3b8 !important; font-weight: 600 !important; }
+        button[data-baseweb="tab"][aria-selected="true"] { color: #f0b90b !important; border-bottom-color: #f0b90b !important; }
+        div.stButton > button { background-color: #1e2329 !important; color: #ffffff !important; border: 1px solid #474d57 !important; font-weight: 700 !important; }
+        div.stButton > button:hover { border-color: #f0b90b !important; color: #f0b90b !important; }
+        input, select, textarea, div[data-baseweb="select"] > div { background-color: #1e2329 !important; color: #ffffff !important; border-color: #2b3139 !important; }
         """
 
     return f"""
@@ -64,201 +64,183 @@ def _get_portal_css(theme_mode="Dark"):
         visibility: hidden !important;
     }}
     {theme_css}
-    .acad-banner {{
-        background: linear-gradient(135deg, #161a1e 0%, #1e2329 60%, #0b0e11 100%);
-        border: 1px solid rgba(240, 185, 11, 0.55);
-        border-radius: 12px;
-        padding: 14px 20px;
-        margin-bottom: 10px;
-    }}
+    .acad-banner {{ background: linear-gradient(135deg, #161a1e 0%, #1e2329 60%, #0b0e11 100%); border: 1px solid rgba(240, 185, 11, 0.55); border-radius: 12px; padding: 14px 20px; margin-bottom: 10px; }}
     .acad-banner-title {{ font-size: 1.40rem; font-weight: 800; color: #f0b90b !important; margin: 0; }}
     .acad-banner-sub {{ color: #eaecef !important; font-size: 0.86rem; margin-top: 3px; }}
-    .neon-btc-box {{
-        background: #0b0e11;
-        border-radius: 10px;
-        padding: 12px 18px;
-        margin-bottom: 10px;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        font-family: 'Courier New', monospace;
-    }}
+    .neon-btc-box {{ background: #0b0e11; border-radius: 10px; padding: 12px 18px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; font-family: 'Courier New', monospace; }}
     .neon-green {{ border: 1.5px solid #0ecb81; box-shadow: 0 0 12px rgba(14, 203, 129, 0.5); color: #0ecb81 !important; }}
     .neon-amber {{ border: 1.5px solid #f0b90b; box-shadow: 0 0 12px rgba(240, 185, 11, 0.5); color: #f0b90b !important; }}
     .neon-red {{ border: 1.5px solid #f6465d; box-shadow: 0 0 12px rgba(246, 70, 93, 0.55); color: #f6465d !important; }}
-    .acad-disc {{
-        background: #161a1e;
-        border-left: 3px solid #f0b90b;
-        border-radius: 6px;
-        padding: 7px 12px;
-        font-size: 0.76rem;
-        color: #cbd5e1 !important;
-        margin-bottom: 12px;
-    }}
+    .acad-disc {{ background: #161a1e; border-left: 3px solid #f0b90b; border-radius: 6px; padding: 7px 12px; font-size: 0.76rem; color: #cbd5e1 !important; margin-bottom: 12px; }}
     </style>
     """
 def _render_live_exchange_widget(symbol, exchange, tf_sel, theme_mode="Dark"):
     is_light = str(theme_mode).strip().lower() == "light"
-    bg_c = "#ffffff" if is_light else "#0b0e11"
-    grid_c = "#e2e8f0" if is_light else "#1e2329"
-    txt_c = "#0f172a" if is_light else "#eaecef"
+    bg_c = "#ffffff" if is_light else "#161a1e"
+    grid_c = "#e2e8f0" if is_light else "#232830"
+    txt_c = "#0f172a" if is_light else "#848e9c"
     sym_low = str(symbol or "BTC").strip().lower()
     sym_up = sym_low.upper()
 
     widget_html = f"""
-    <div style="background:{bg_c}; border:1px solid #2b3139; border-radius:12px; padding:10px; font-family:sans-serif; color:{txt_c};">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; padding:0 6px;">
+    <div style="background:{bg_c}; border:1px solid #2b3139; border-radius:10px; padding:10px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; color:{txt_c};">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; padding:0 6px; border-bottom:1px solid {grid_c}; padding-bottom:6px;">
         <div>
-          <strong style="font-size:15px;">{sym_up}/USDT · {exchange} ({tf_sel})</strong>
-          <span style="margin-left:8px; font-size:11px; background:#0ecb8122; color:#0ecb81; border:1px solid #0ecb81; padding:2px 7px; border-radius:10px;">● LIVE FEED</span>
+          <strong style="font-size:15px; color:#eaecef;">{sym_up}/USDT · {exchange} ({tf_sel})</strong>
+          <span style="margin-left:8px; font-size:11px; background:#0ecb8122; color:#0ecb81; border:1px solid #0ecb81; padding:2px 7px; border-radius:10px;">● LIVE BINANCE STREAM</span>
+          <span id="ohlc_bar" style="margin-left:10px; font-size:11px; font-family:monospace; color:#94a3b8;">O:— H:— L:— C:—</span>
         </div>
         <div style="font-size:13px;">
-          Live: <strong id="live_px" style="font-size:16px; color:#f0b90b;">Loading...</strong>
-          <span style="margin-left:10px; color:#f0b90b;">EMA(20): <b id="ema_val">—</b></span>
-          <span style="margin-left:10px; color:#a855f7;">RSI(14): <b id="rsi_val">—</b></span>
+          <strong id="live_px" style="font-size:16px; color:#0ecb81;">Loading...</strong>
+          <span style="margin-left:10px; color:#f0b90b; font-size:12px;">EMA(20): <b id="ema_val">—</b></span>
+          <span style="margin-left:8px; color:#a855f7; font-size:12px;">RSI(14): <b id="rsi_val">—</b></span>
         </div>
       </div>
-      <canvas id="klineCanvas" width="900" height="390" style="width:100%; height:390px; display:block;"></canvas>
+      <canvas id="klineCanvas" width="960" height="410" style="width:100%; height:410px; display:block; cursor:crosshair;"></canvas>
     </div>
     <script>
     (function() {{
-      const sym = "{sym_low}";
-      const symUp = "{sym_up}";
-      const tf = "{tf_sel}";
-      const bg = "{bg_c}";
-      const grid = "{grid_c}";
-      const txt = "{txt_c}";
+      const sym = "{sym_low}", symUp = "{sym_up}", tf = "{tf_sel}";
+      const bg = "{bg_c}", grid = "{grid_c}", txt = "{txt_c}";
       const canvas = document.getElementById("klineCanvas");
       const ctx = canvas.getContext("2d");
-      let candles = [];
+      let candles = [], hoverX = -1, hoverY = -1;
 
       function calcEMA(arr, p) {{
-        const k = 2 / (p + 1);
-        let ema = [arr[0]];
+        const k = 2 / (p + 1); let ema = [arr[0]];
         for (let i = 1; i < arr.length; i++) ema.push(arr[i] * k + ema[i - 1] * (1 - k));
         return ema;
       }}
-
       function calcRSI(arr, p) {{
-        let rsi = new Array(arr.length).fill(50);
-        let gains = 0, losses = 0;
+        let rsi = new Array(arr.length).fill(50), gains = 0, losses = 0;
         for (let i = 1; i <= p && i < arr.length; i++) {{
-          let d = arr[i] - arr[i - 1];
-          if (d >= 0) gains += d; else losses -= d;
+          let d = arr[i] - arr[i - 1]; if (d >= 0) gains += d; else losses -= d;
         }}
         let avgG = gains / p, avgL = losses / p;
         for (let i = p + 1; i < arr.length; i++) {{
           let d = arr[i] - arr[i - 1];
           avgG = (avgG * (p - 1) + (d > 0 ? d : 0)) / p;
           avgL = (avgL * (p - 1) + (d < 0 ? -d : 0)) / p;
-          let rs = avgL === 0 ? 100 : avgG / avgL;
-          rsi[i] = 100 - (100 / (1 + rs));
+          rsi[i] = 100 - (100 / (1 + (avgL === 0 ? 100 : avgG / avgL)));
         }}
         return rsi;
       }}
-
       function draw() {{
         if (!candles.length) return;
-        const W = canvas.width = canvas.offsetWidth || 900;
-        const H = canvas.height = 390;
-        ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, W, H);
+        const W = canvas.width = canvas.offsetWidth || 960;
+        const H = canvas.height = 410;
+        ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
 
-        const padL = 10, padR = 68, pTop = 10, pBot = 240;
-        const vTop = 250, vBot = 295, rTop = 305, rBot = 378;
+        const padL = 8, padR = 76, pTop = 10, pBot = 250;
+        const vTop = 260, vBot = 305, rTop = 315, rBot = 385;
         const chartW = W - padL - padR;
 
-        ctx.strokeStyle = grid;
-        ctx.lineWidth = 1;
-        [pTop, 125, pBot, vBot, rTop, 341, rBot].forEach(y => {{
-          ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+        ctx.strokeStyle = grid; ctx.lineWidth = 1;
+        for (let g = 0; g <= 4; g++) {{
+          let gy = pTop + g * (pBot - pTop) / 4;
+          ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(W - padR, gy); ctx.stroke();
+        }}
+        [vBot, rTop, (rTop + rBot) / 2, rBot].forEach(gy => {{
+          ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(W - padR, gy); ctx.stroke();
         }});
+        for (let gx = padL; gx <= W - padR; gx += chartW / 6) {{
+          ctx.beginPath(); ctx.moveTo(gx, pTop); ctx.lineTo(gx, rBot); ctx.stroke();
+        }}
 
         let minP = Math.min(...candles.map(c => c.l));
         let maxP = Math.max(...candles.map(c => c.h));
-        let padP = (maxP - minP) * 0.08 || maxP * 0.002;
+        let padP = (maxP - minP) * 0.06 || maxP * 0.002;
         minP -= padP; maxP += padP;
         const maxV = Math.max(...candles.map(c => c.v)) || 1;
 
         const closes = candles.map(c => c.c);
         const ema20 = calcEMA(closes, 20);
         const rsi14 = calcRSI(closes, 14);
-
         const step = chartW / candles.length;
-        const bw = Math.max(3, step * 0.68);
+        const bw = Math.max(4, step * 0.80);
         const yP = p => pTop + (maxP - p) / (maxP - minP) * (pBot - pTop);
 
         candles.forEach((c, i) => {{
           const x = padL + i * step + step / 2;
           const up = c.c >= c.o;
           const col = up ? "#0ecb81" : "#f6465d";
-          ctx.strokeStyle = col;
-          ctx.fillStyle = col;
+          ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.2;
           ctx.beginPath(); ctx.moveTo(x, yP(c.h)); ctx.lineTo(x, yP(c.l)); ctx.stroke();
-          const y1 = yP(Math.max(c.o, c.c));
-          const y2 = yP(Math.min(c.o, c.c));
+          const y1 = yP(Math.max(c.o, c.c)), y2 = yP(Math.min(c.o, c.c));
           ctx.fillRect(x - bw / 2, y1, bw, Math.max(1.5, y2 - y1));
 
           const vh = (c.v / maxV) * (vBot - vTop);
-          ctx.globalAlpha = 0.65;
-          ctx.fillRect(x - bw / 2, vBot - vh, bw, vh);
-          ctx.globalAlpha = 1.0;
+          ctx.globalAlpha = 0.7; ctx.fillRect(x - bw / 2, vBot - vh, bw, vh); ctx.globalAlpha = 1.0;
         }});
 
-        ctx.strokeStyle = "#f0b90b";
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
+        ctx.strokeStyle = "#f0b90b"; ctx.lineWidth = 1.7; ctx.beginPath();
         ema20.forEach((v, i) => {{
           const x = padL + i * step + step / 2;
           if (i === 0) ctx.moveTo(x, yP(v)); else ctx.lineTo(x, yP(v));
         }});
         ctx.stroke();
 
-        ctx.strokeStyle = "#a855f7";
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
+        ctx.strokeStyle = "#a855f7"; ctx.lineWidth = 1.5; ctx.beginPath();
         rsi14.forEach((v, i) => {{
           const x = padL + i * step + step / 2;
           const yr = rTop + (100 - v) / 100 * (rBot - rTop);
           if (i === 0) ctx.moveTo(x, yr); else ctx.lineTo(x, yr);
         }});
         ctx.stroke();
-
         const last = candles[candles.length - 1];
-        ctx.fillStyle = txt;
-        ctx.font = "11px monospace";
-        ctx.fillText(maxP.toFixed(4), W - padR + 5, pTop + 10);
-        ctx.fillText(last.c.toFixed(4), W - padR + 5, yP(last.c) + 4);
-        ctx.fillText(minP.toFixed(4), W - padR + 5, pBot);
-        ctx.fillText("RSI 70", W - padR + 5, rTop + 12);
-        ctx.fillText("RSI 30", W - padR + 5, rBot);
+        const liveCol = last.c >= last.o ? "#0ecb81" : "#f6465d";
+        const ly = yP(last.c);
+        ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = liveCol; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(padL, ly); ctx.lineTo(W - padR, ly); ctx.stroke(); ctx.restore();
 
-        document.getElementById("live_px").textContent = "$" + last.c.toFixed(5);
+        ctx.fillStyle = liveCol; ctx.fillRect(W - padR + 2, ly - 9, padR - 4, 18);
+        ctx.fillStyle = "#ffffff"; ctx.font = "bold 11px monospace";
+        ctx.fillText(last.c.toFixed(4), W - padR + 6, ly + 4);
+
+        ctx.fillStyle = txt; ctx.font = "11px monospace";
+        for (let g = 0; g <= 4; g++) {{
+          let pv = maxP - g * (maxP - minP) / 4;
+          ctx.fillText(pv.toFixed(4), W - padR + 6, pTop + g * (pBot - pTop) / 4 + 4);
+        }}
+        ctx.fillText("70.0", W - padR + 6, rTop + 10); ctx.fillText("30.0", W - padR + 6, rBot);
+
+        let activeC = last;
+        if (hoverX >= padL && hoverX <= W - padR && hoverY >= pTop && hoverY <= rBot) {{
+          const idx = Math.min(candles.length - 1, Math.max(0, Math.floor((hoverX - padL) / step)));
+          activeC = candles[idx];
+          const cx = padL + idx * step + step / 2;
+          ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = "#848e9c"; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(cx, pTop); ctx.lineTo(cx, rBot); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(padL, hoverY); ctx.lineTo(W - padR, hoverY); ctx.stroke(); ctx.restore();
+        }}
+        document.getElementById("ohlc_bar").textContent = "O:" + activeC.o.toFixed(4) + " H:" + activeC.h.toFixed(4) + " L:" + activeC.l.toFixed(4) + " C:" + activeC.c.toFixed(4);
+        const lpEl = document.getElementById("live_px");
+        lpEl.textContent = "$" + last.c.toFixed(5); lpEl.style.color = liveCol;
         document.getElementById("ema_val").textContent = "$" + ema20[ema20.length - 1].toFixed(5);
         document.getElementById("rsi_val").textContent = rsi14[rsi14.length - 1].toFixed(1);
       }}
 
-      fetch("https://api.binance" + ".com/api/v3/klines?symbol=" + symUp + "USDT&interval=" + tf + "&limit=65")
-        .then(r => r.json())
-        .then(rows => {{
+      canvas.addEventListener("mousemove", e => {{ const r = canvas.getBoundingClientRect(); hoverX = e.clientX - r.left; hoverY = e.clientY - r.top; draw(); }});
+      canvas.addEventListener("mouseleave", () => {{ hoverX = -1; hoverY = -1; draw(); }});
+
+      fetch("https://api.binance" + ".com/api/v3/klines?symbol=" + symUp + "USDT&interval=" + tf + "&limit=80")
+        .then(r => r.json()).then(rows => {{
           candles = rows.map(k => ({{ o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] }}));
           draw();
           const ws = new WebSocket("wss://stream.binance" + ".com:9443/ws/" + sym + "usdt@kline_" + tf);
           ws.onmessage = ev => {{
-            const msg = JSON.parse(ev.data);
-            if (!msg.k) return;
-            const k = msg.k;
-            const bar = {{ o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v }};
-            if (k.x) {{ candles.push(bar); if (candles.length > 75) candles.shift(); }}
+            const msg = JSON.parse(ev.data); if (!msg.k) return;
+            const k = msg.k, bar = {{ o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v }};
+            if (k.x) {{ candles.push(bar); if (candles.length > 90) candles.shift(); }}
             else {{ candles[candles.length - 1] = bar; }}
             draw();
           }};
-        }})
-        .catch(() => {{ document.getElementById("live_px").textContent = "Feed unavailable"; }});
+        }});
     }})();
     </script>
     """
-    components.html(widget_html, height=445)
+    components.html(widget_html, height=465)
+
 def render_learner_portal(user_info):
     if "acad_theme" not in st.session_state:
         st.session_state["acad_theme"] = "Dark"
