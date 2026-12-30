@@ -17,8 +17,6 @@ from spot_sim import (
 
 def _get_portal_css(theme_mode="Dark"):
     is_light = str(theme_mode).strip().lower() == "light"
-    if is_light:def _get_portal_css(theme_mode="Dark"):
-    is_light = str(theme_mode).strip().lower() == "light"
     if is_light:
         theme_css = """
         .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"], section.main {
@@ -112,7 +110,7 @@ def _render_live_exchange_widget(symbol, exchange, tf_sel, theme_mode="Dark"):
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; padding:0 6px;">
         <div>
           <strong style="font-size:15px;">{sym_up}/USDT · {exchange} ({tf_sel})</strong>
-          <span id="live_badge" style="margin-left:8px; font-size:11px; background:#0ecb8122; color:#0ecb81; border:1px solid #0ecb81; padding:2px 7px; border-radius:10px;">● LIVE FEED</span>
+          <span style="margin-left:8px; font-size:11px; background:#0ecb8122; color:#0ecb81; border:1px solid #0ecb81; padding:2px 7px; border-radius:10px;">● LIVE FEED</span>
         </div>
         <div style="font-size:13px;">
           Live: <strong id="live_px" style="font-size:16px; color:#f0b90b;">Loading...</strong>
@@ -261,7 +259,6 @@ def _render_live_exchange_widget(symbol, exchange, tf_sel, theme_mode="Dark"):
     </script>
     """
     components.html(widget_html, height=445)
-
 def render_learner_portal(user_info):
     if "acad_theme" not in st.session_state:
         st.session_state["acad_theme"] = "Dark"
@@ -304,6 +301,7 @@ def render_learner_portal(user_info):
             st.session_state["auth_role"] = None
             st.session_state["learner_user"] = None
             st.rerun()
+
     btc_safe, btc_tier, btc_status, btc_metrics, _ = evaluate_btc_guard("Binance")
     btc_24h = btc_metrics.get("btc_24h_change", 0.0)
     btc_live = get_live_spot_price("BTC", "Binance")
@@ -350,7 +348,7 @@ def render_learner_portal(user_info):
 
         lp_buy = get_live_spot_price(sym_buy, ex_buy)
         _render_live_exchange_widget(sym_buy, ex_buy, tf_sel, theme_mode=st.session_state["acad_theme"])
-        st.info("🎓 **Chart Discipline Rule:** Observe the live candles, golden **EMA**, and **RSI** above before entering. Aim for disciplined **1% to 2% net profit** targets and protect capital with a Stop-Loss.")
+        st.info("🎓 **Chart Discipline Rule:** Watch the live candles, golden **EMA(20)**, and **RSI(14)** above before entering. Aim for disciplined **1% to 2% net profit** targets and protect capital with a Stop-Loss.")
 
         b_col, s_col = st.columns(2)
         with b_col:
@@ -487,8 +485,8 @@ def render_learner_portal(user_info):
         st.markdown("#### 🎓 Academy Curriculum & Shariah Spot Principles")
         with st.expander("📘 Lesson 1: Shariah-Compliant Spot vs. Leveraged Futures", expanded=True):
             st.write("In Spot trading, you acquire direct ownership of the underlying digital asset without debt, interest, or leveraged derivatives. This academy exclusively teaches 100% Spot execution.")
-        with st.expander("📗 Lesson 2: Reading Live Candlesticks, EMA & RSI", expanded=True):
-            st.write("Green candles closing above the moving average with healthy RSI momentum signal constructive strength. Red candles below the moving average warn you to wait patiently.")
+        with st.expander("📗 Lesson 2: Reading Live Candlesticks, EMA(20) & RSI(14)", expanded=True):
+            st.write("Green candles closing above the golden EMA(20) line with healthy RSI(14) momentum signal constructive strength. Red candles below EMA(20) warn you to wait patiently.")
         with st.expander("📙 Lesson 3: Securing 1%–2% Disciplined Profits & Break-Even", expanded=True):
             st.write("Securing a consistent 1% to 2% net profit via Limit Sell orders—and moving Stop-Loss to Break-Even once price approaches Target 1—compounds capital safely over time.")
         st.divider()
