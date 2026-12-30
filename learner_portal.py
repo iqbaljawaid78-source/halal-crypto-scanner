@@ -1,7 +1,6 @@
-import time
-import altair as alt
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 from plans_config import EDUCATIONAL_DISCLAIMER, PLANS_CONFIG, get_plan_rules
 from ui_layout import HALAL_COINS_LIST
 from engine import evaluate_btc_guard
@@ -9,7 +8,6 @@ from user_auth import update_customer_plan_or_status, change_customer_password
 from academy_signals import render_educational_signals_tab
 from spot_sim import (
     get_live_spot_price,
-    get_spot_chart_df,
     get_user_portfolio,
     place_buy_order,
     place_sell_order,
@@ -19,20 +17,35 @@ from spot_sim import (
 
 def _get_portal_css(theme_mode="Dark"):
     is_light = str(theme_mode).strip().lower() == "light"
-    bg_override = """
-        .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
-            background-color: #f8fafc !important;
+    if is_light:
+        theme_css = """
+        .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"], section.main {
+            background-color: #f1f5f9 !important;
             color: #0f172a !important;
         }
-        .stMarkdown, .stText, p, label, h1, h2, h3, h4, h5, span {
+        div[data-testid="stMetric"] {
+            background-color: #ffffff !important;
+            border: 1px solid #cbd5e1 !important;
+            border-radius: 10px !important;
+            padding: 10px !important;
+        }
+        [data-testid="stMetricValue"], [data-testid="stMetricLabel"], p, label, h1, h2, h3, h4, span {
             color: #0f172a !important;
         }
-        [data-testid="stMetricValue"] { color: #0f172a !important; }
-    """ if is_light else """
-        .stApp, [data-testid="stAppViewContainer"] {
+        """
+    else:
+        theme_css = """
+        .stApp, [data-testid="stAppViewContainer"], section.main {
             background-color: #0b0e11 !important;
+            color: #eaecef !important;
         }
-    """
+        div[data-testid="stMetric"] {
+            background-color: #161a1e !important;
+            border: 1px solid #2b3139 !important;
+            border-radius: 10px !important;
+            padding: 10px !important;
+        }
+        """
 
     return f"""
     <style>
@@ -41,28 +54,17 @@ def _get_portal_css(theme_mode="Dark"):
     a[href*="share.streamlit.io"], #MainMenu, footer {{
         display: none !important;
         visibility: hidden !important;
-        opacity: 0 !important;
-        pointer-events: none !important;
     }}
-    {bg_override}
+    {theme_css}
     .acad-banner {{
         background: linear-gradient(135deg, #161a1e 0%, #1e2329 60%, #0b0e11 100%);
-        border: 1px solid rgba(240, 185, 11, 0.45);
+        border: 1px solid rgba(240, 185, 11, 0.55);
         border-radius: 12px;
         padding: 14px 20px;
         margin-bottom: 10px;
     }}
-    .acad-banner-title {{
-        font-size: 1.40rem;
-        font-weight: 800;
-        color: #f0b90b !important;
-        margin: 0;
-    }}
-    .acad-banner-sub {{
-        color: #eaecef !important;
-        font-size: 0.86rem;
-        margin-top: 3px;
-    }}
+    .acad-banner-title {{ font-size: 1.40rem; font-weight: 800; color: #f0b90b !important; margin: 0; }}
+    .acad-banner-sub {{ color: #eaecef !important; font-size: 0.86rem; margin-top: 3px; }}
     .neon-btc-box {{
         background: #0b0e11;
         border-radius: 10px;
@@ -73,127 +75,57 @@ def _get_portal_css(theme_mode="Dark"):
         align-items: center;
         font-family: 'Courier New', monospace;
     }}
-    .neon-green {{
-        border: 1.5px solid #0ecb81;
-        box-shadow: 0 0 12px rgba(14, 203, 129, 0.45);
-        color: #0ecb81 !important;
-    }}
-    .neon-amber {{
-        border: 1.5px solid #f0b90b;
-        box-shadow: 0 0 12px rgba(240, 185, 11, 0.45);
-        color: #f0b90b !important;
-    }}
-    .neon-red {{
-        border: 1.5px solid #f6465d;
-        box-shadow: 0 0 12px rgba(246, 70, 93, 0.5);
-        color: #f6465d !important;
-    }}
+    .neon-green {{ border: 1.5px solid #0ecb81; box-shadow: 0 0 12px rgba(14, 203, 129, 0.5); color: #0ecb81 !important; }}
+    .neon-amber {{ border: 1.5px solid #f0b90b; box-shadow: 0 0 12px rgba(240, 185, 11, 0.5); color: #f0b90b !important; }}
+    .neon-red {{ border: 1.5px solid #f6465d; box-shadow: 0 0 12px rgba(246, 70, 93, 0.55); color: #f6465d !important; }}
     .acad-disc {{
         background: #161a1e;
         border-left: 3px solid #f0b90b;
         border-radius: 6px;
         padding: 7px 12px;
         font-size: 0.76rem;
-        color: #848e9c !important;
+        color: #94a3b8 !important;
         margin-bottom: 12px;
     }}
     </style>
     """
-def _compute_rsi(series, period=14):
-    delta = series.diff()
-    gain = delta.clip(lower=0).ewm(alpha=1.0 / period, adjust=False).mean()
-    loss = (-delta.clip(upper=0)).ewm(alpha=1.0 / period, adjust=False).mean()
-    rs = gain / loss.replace(0, float("nan"))
-    return (100.0 - (100.0 / (1.0 + rs))).fillna(50.0)
+def _render_live_exchange_widget(symbol, exchange, tf_sel, theme_mode="Dark"):
+    ex_map = {"Binance": "BINANCE", "KuCoin": "KUCOIN", "MEXC": "MEXC"}
+    tv_ex = ex_map.get(exchange, "BINANCE")
+    tf_map = {"15m": "15", "1h": "60", "4h": "240"}
+    tv_tf = tf_map.get(tf_sel, "60")
+    tv_theme = "light" if str(theme_mode).strip().lower() == "light" else "dark"
 
-def _render_binance_chart(chart_df, symbol, exchange, tf_sel):
-    df_c = chart_df.copy().reset_index(drop=True)
-    df_c["Idx"] = df_c.index
-    df_c["EMA20"] = df_c["Close"].ewm(span=20, adjust=False).mean()
-    df_c["RSI14"] = _compute_rsi(df_c["Close"], 14)
-    df_c["Color"] = df_c.apply(lambda r: "#0ecb81" if r["Close"] >= r["Open"] else "#f6465d", axis=1)
+    widget_html = f"""
+    <div style="border-radius:12px; overflow:hidden; border:1px solid #2b3139; margin-bottom:10px;">
+      <div id="tv_chart_box" style="height:470px; width:100%;"></div>
+    </div>
+    <script type="text/javascript" src="https://tradingview.com"></script>
+    <script type="text/javascript">
+      new TradingView.widget({{
+        "autosize": true,
+        "symbol": "{tv_ex}:{symbol}USDT",
+        "interval": "{tv_tf}",
+        "timezone": "Etc/UTC",
+        "theme": "{tv_theme}",
+        "style": "1",
+        "locale": "en",
+        "toolbar_bg": "#0b0e11",
+        "enable_publishing": false,
+        "hide_top_toolbar": false,
+        "hide_legend": false,
+        "save_image": false,
+        "studies": [
+          "MAExp@tv-basicstudies",
+          "RSI@tv-basicstudies",
+          "Volume@tv-basicstudies"
+        ],
+        "container_id": "tv_chart_box"
+      }});
+    </script>
+    """
+    components.html(widget_html, height=485)
 
-    y_min = float(df_c["Low"].min()) * 0.9985
-    y_max = float(df_c["High"].max()) * 1.0015
-
-    x_axis = alt.X("Idx:Q", axis=alt.Axis(title=None, labels=False, ticks=False, grid=True, gridColor="#1e2329"))
-
-    wick = alt.Chart(df_c).mark_rule(size=1.3).encode(
-        x=x_axis,
-        y=alt.Y("Low:Q", scale=alt.Scale(domain=[y_min, y_max]), axis=alt.Axis(title="Price (USDT)", gridColor="#1e2329")),
-        y2="High:Q",
-        color=alt.Color("Color:N", scale=None, legend=None),
-        tooltip=["Time", "Open", "High", "Low", "Close", "Volume", alt.Tooltip("EMA20:Q", format=".5f"), alt.Tooltip("RSI14:Q", format=".1f")],
-    )
-    body = alt.Chart(df_c).mark_bar(size=8).encode(
-        x=x_axis,
-        y="Open:Q",
-        y2="Close:Q",
-        color=alt.Color("Color:N", scale=None, legend=None),
-    )
-    ema_line = alt.Chart(df_c).mark_line(color="#f0b90b", size=1.8).encode(
-        x=x_axis,
-        y="EMA20:Q",
-    )
-    price_panel = (wick + body + ema_line).properties(
-        height=260,
-        title=f"{symbol}/USDT · {exchange} ({tf_sel}) — Candles + Golden EMA(20)",
-    )
-
-    vol_panel = alt.Chart(df_c).mark_bar(size=7, opacity=0.75).encode(
-        x=x_axis,
-        y=alt.Y("Volume:Q", axis=alt.Axis(title="Vol", grid=False)),
-        color=alt.Color("Color:N", scale=None, legend=None),
-    ).properties(height=65)
-
-    rsi_line = alt.Chart(df_c).mark_line(color="#a855f7", size=1.6).encode(
-        x=alt.X("Idx:Q", axis=alt.Axis(title=f"Latest {len(df_c)} Candles ({tf_sel} Live Feed)", labels=False, ticks=False)),
-        y=alt.Y("RSI14:Q", scale=alt.Scale(domain=[0, 100]), axis=alt.Axis(title="RSI(14)", values=[30, 50, 70], gridColor="#1e2329")),
-    )
-    ob_line = alt.Chart(pd.DataFrame({"y": [70]})).mark_rule(color="#f6465d", strokeDash=[4, 4]).encode(y="y:Q")
-    os_line = alt.Chart(pd.DataFrame({"y": [30]})).mark_rule(color="#0ecb81", strokeDash=[4, 4]).encode(y="y:Q")
-    rsi_panel = (rsi_line + ob_line + os_line).properties(height=85)
-
-    full_chart = alt.vconcat(price_panel, vol_panel, rsi_panel, spacing=4).configure_view(strokeWidth=0)
-    st.altair_chart(full_chart, use_container_width=True)
-    return df_c
-
-def _render_candle_entry_lesson(df_c, symbol):
-    if df_c is None or len(df_c) < 10:
-        return
-    last_row = df_c.iloc[-1]
-    prev_row = df_c.iloc[-2]
-    ema20 = float(last_row["EMA20"])
-    rsi14 = float(last_row["RSI14"])
-    last_c = float(last_row["Close"])
-    last_o = float(last_row["Open"])
-    prev_h = float(prev_row["High"])
-    is_green = last_c >= last_o
-    above_ema = last_c > ema20
-    broke_prev = last_c > prev_h
-    rsi_healthy = 45.0 <= rsi14 <= 68.0
-
-    if is_green and above_ema and broke_prev and rsi_healthy:
-        st.success(
-            f"🟢 **Live Chart Lesson ({symbol}): READY FOR PRACTICE ENTRY** — "
-            f"Green candle closed above EMA20 (${ema20:,.5f}), broke prior candle high (${prev_h:,.5f}), and RSI(14) is healthy at `{rsi14:.1f}`. "
-            f"**Profit Rule:** Set a Limit Sell order to secure **1% to 2% net profit** rather than holding blindly."
-        )
-    elif rsi14 > 70.0:
-        st.warning(
-            f"🟠 **Live Chart Lesson ({symbol}): OVERBOUGHT ZONE (RSI {rsi14:.1f})** — "
-            f"Price is stretched above EMA20 (${ema20:,.5f}). Avoid chasing highs; wait for a pullback or take 1%–2% profit if already holding."
-        )
-    elif is_green and above_ema:
-        st.info(
-            f"🟡 **Live Chart Lesson ({symbol}): CONSTRUCTIVE — WAIT FOR BREAKOUT** — "
-            f"Holding above EMA20 (${ema20:,.5f}) with RSI `{rsi14:.1f}`, awaiting a break above ${prev_h:,.5f}. Stick to **1%–2% disciplined targets**."
-        )
-    else:
-        st.warning(
-            f"🔴 **Live Chart Lesson ({symbol}): NOT READY — PATIENCE ADVISED** — "
-            f"Below EMA20 (${ema20:,.5f}) or red candle active (RSI `{rsi14:.1f}`). Wait for green confirmation above EMA20."
-        )
 def render_learner_portal(user_info):
     if "acad_theme" not in st.session_state:
         st.session_state["acad_theme"] = "Dark"
@@ -201,8 +133,6 @@ def render_learner_portal(user_info):
         st.session_state["sim_default_amt"] = 50.0
     if "sim_chart_tf" not in st.session_state:
         st.session_state["sim_chart_tf"] = "1h"
-    if "sim_live_stream" not in st.session_state:
-        st.session_state["sim_live_stream"] = False
 
     st.markdown(_get_portal_css(st.session_state["acad_theme"]), unsafe_allow_html=True)
 
@@ -230,7 +160,7 @@ def render_learner_portal(user_info):
         )
     with h2:
         st.write("")
-        if st.button("🔄 Refresh Now", key="learner_sync_btn", use_container_width=True):
+        if st.button("🔄 Sync Orders", key="learner_sync_btn", use_container_width=True):
             st.rerun()
     with h3:
         st.write("")
@@ -238,7 +168,6 @@ def render_learner_portal(user_info):
             st.session_state["auth_role"] = None
             st.session_state["learner_user"] = None
             st.rerun()
-
     btc_safe, btc_tier, btc_status, btc_metrics, _ = evaluate_btc_guard("Binance")
     btc_24h = btc_metrics.get("btc_24h_change", 0.0)
     btc_live = get_live_spot_price("BTC", "Binance")
@@ -278,63 +207,35 @@ def render_learner_portal(user_info):
         render_educational_signals_tab(plan_code, allowed_coins)
 
     with tab_sim:
-        top_c1, top_c2, top_c3, top_c4 = st.columns([1.3, 1.3, 1.0, 1.1])
+        top_c1, top_c2, top_c3 = st.columns([1.4, 1.4, 1.1])
         ex_buy = top_c1.selectbox("Exchange Feed", rules["exchanges"], key="sim_buy_ex")
         sym_buy = top_c2.selectbox("Halal Spot Asset", allowed_coins, key="sim_buy_sym")
-        tf_sel = top_c3.selectbox("Timeframe", ["15m", "1h", "4h"], index=["15m", "1h", "4h"].index(st.session_state["sim_chart_tf"]), key="sim_tf_pick")
-        live_mode = top_c4.toggle("📡 Live Ticker (10s)", value=st.session_state["sim_live_stream"], key="sim_live_tgl")
-        st.session_state["sim_live_stream"] = live_mode
+        tf_sel = top_c3.selectbox("Chart Timeframe", ["15m", "1h", "4h"], index=["15m", "1h", "4h"].index(st.session_state["sim_chart_tf"]), key="sim_tf_pick")
 
-        chart_df = get_spot_chart_df(sym_buy, ex_buy, interval=tf_sel, limit=60)
         lp_buy = get_live_spot_price(sym_buy, ex_buy)
-        if lp_buy <= 0 and not chart_df.empty:
-            lp_buy = float(chart_df["Close"].iloc[-1])
+        _render_live_exchange_widget(sym_buy, ex_buy, tf_sel, theme_mode=st.session_state["acad_theme"])
+        st.info("🎓 **Chart Discipline Rule:** Observe the live candles, golden **EMA**, and **RSI** above before entering. Aim for disciplined **1% to 2% net profit** targets and protect capital with a Stop-Loss.")
 
-        if not chart_df.empty:
-            first_c = float(chart_df["Open"].iloc[0])
-            last_c = lp_buy if lp_buy > 0 else float(chart_df["Close"].iloc[-1])
-            chg_p = ((last_c - first_c) / first_c * 100.0) if first_c > 0 else 0.0
-            hi_p = float(chart_df["High"].max())
-            lo_p = float(chart_df["Low"].min())
-
-            k1, k2, k3, k4 = st.columns(4)
-            k1.metric(f"{sym_buy}/USDT Live ({ex_buy})", f"${last_c:,.6f}", f"{chg_p:+.2f}% ({tf_sel} window)")
-            k2.metric("Period High", f"${hi_p:,.6f}")
-            k3.metric("Period Low", f"${lo_p:,.6f}")
-            k4.metric("Feed Mode", "LIVE STREAM (10s)" if live_mode else "ON-DEMAND")
-
-            enriched_df = _render_binance_chart(chart_df, sym_buy, ex_buy, tf_sel)
-            _render_candle_entry_lesson(enriched_df, sym_buy)
-        else:
-            st.info(f"**{ex_buy} Live Price ({sym_buy}/USDT):** `${lp_buy:,.6f}`" if lp_buy > 0 else "Fetching live market feed...")
-
-        st.divider()
         b_col, s_col = st.columns(2)
         with b_col:
-            st.markdown("#### 🟢 Buy Spot Order")
-            otype_buy = st.radio("Buy Type", rules["order_types"], horizontal=True, key="sim_buy_type")
+            st.markdown("#### 🟢 Buy Spot Order (Custom Limit & TP/SL)")
+            otype_buy = st.radio("Buy Order Mode", rules["order_types"], horizontal=True, key="sim_buy_type")
             def_amt = min(float(st.session_state["sim_default_amt"]), max(5.0, float(usdt_avail)))
-            spend_u = st.number_input("Order Amount (USDT)", min_value=5.0, max_value=max(5.0, float(usdt_avail)), value=max(5.0, def_amt), step=5.0, key="sim_buy_amt")
+            spend_u = st.number_input("Practice Amount (USDT)", min_value=5.0, max_value=max(5.0, float(usdt_avail)), value=max(5.0, def_amt), step=5.0, key="sim_buy_amt")
+
             lim_buy = 0.0
-            if otype_buy != "MARKET":
-                buy_adj = st.radio("Price Offset", ["Custom", "-0.5%", "-1.0%", "-2.0%"], horizontal=True, key="sim_buy_adj")
-                mult_b = {"Custom": 0.99, "-0.5%": 0.995, "-1.0%": 0.99, "-2.0%": 0.98}[buy_adj]
-                default_lim = round(lp_buy * mult_b, 6) if lp_buy > 0 else 0.0
+            if "LIMIT" in rules["order_types"]:
+                default_lim = round(lp_buy * 0.99, 6) if lp_buy > 0 else 0.0
                 lim_buy = st.number_input("Custom Buy Limit Price ($)", min_value=0.0, value=default_lim, step=0.0001, format="%.6f", key="sim_buy_lim")
 
-            attach_bracket = False
-            tp_custom, sl_custom = 0.0, 0.0
-            if otype_buy == "MARKET" and "LIMIT" in rules["order_types"]:
-                attach_bracket = st.checkbox("🎯 Auto-attach Custom Profit Target & Stop-Loss", value=True, key="sim_buy_bracket")
-                if attach_bracket and lp_buy > 0:
-                    bc1, bc2 = st.columns(2)
-                    tp_custom = bc1.number_input("Take-Profit Price ($)", min_value=0.0, value=round(lp_buy * 1.015, 6), step=0.0001, format="%.6f", key="sim_b_tp")
-                    sl_custom = bc2.number_input("Stop-Loss Price ($)", min_value=0.0, value=round(lp_buy * 0.985, 6), step=0.0001, format="%.6f", key="sim_b_sl")
+            bc1, bc2 = st.columns(2)
+            tp_custom = bc1.number_input("Custom Take-Profit Price ($)", min_value=0.0, value=round(lp_buy * 1.015, 6) if lp_buy > 0 else 0.0, step=0.0001, format="%.6f", key="sim_b_tp")
+            sl_custom = bc2.number_input("Custom Stop-Loss Price ($)", min_value=0.0, value=round(lp_buy * 0.985, 6) if lp_buy > 0 else 0.0, step=0.0001, format="%.6f", key="sim_b_sl")
 
             if st.button("🟢 Place Buy Order", key="sim_buy_submit", use_container_width=True):
                 ok, msg = place_buy_order(uname, ex_buy, sym_buy, otype_buy, spend_u, limit_price=lim_buy)
                 if ok:
-                    if attach_bracket and otype_buy == "MARKET":
+                    if otype_buy == "MARKET" and "LIMIT" in rules["order_types"]:
                         _, _, new_h, _ = get_user_portfolio(uname)
                         h_now = new_h.get((ex_buy, sym_buy.upper()))
                         if h_now and h_now["avail_qty"] > 0:
@@ -348,7 +249,7 @@ def render_learner_portal(user_info):
                 else:
                     st.error(msg)
         with s_col:
-            st.markdown("#### 🔴 Manual Sell Spot Order")
+            st.markdown("#### 🔴 Manual Sell Spot Order (Custom TP & SL)")
             if not holdings:
                 st.info("No spot holdings available yet. Place a Buy order on the left to begin practicing.")
             else:
@@ -368,19 +269,14 @@ def render_learner_portal(user_info):
                 sell_qty = round(h_info["avail_qty"] * (pct_sell / 100.0), 6)
                 st.caption(f"Order Quantity: **{sell_qty:.6f} {sel_hk[1]}**")
 
-                otype_sell = st.radio("Sell Order Type", rules["order_types"], horizontal=True, key="sim_sell_type")
-                tgt_sell = 0.0
-                if otype_sell == "LIMIT":
-                    tp_adj = st.radio("Profit Target Offset", ["Custom", "+1.0%", "+1.5%", "+2.0%"], horizontal=True, key="sim_tp_adj")
-                    mult_tp = {"Custom": 1.015, "+1.0%": 1.01, "+1.5%": 1.015, "+2.0%": 1.02}[tp_adj]
-                    def_tp = round(base_ref * mult_tp, 6) if base_ref > 0 else 0.0
-                    tgt_sell = st.number_input("Custom Sell Limit Price ($)", min_value=0.0, value=def_tp, step=0.0001, format="%.6f", key="sim_sell_tp")
-                elif otype_sell == "STOP_LOSS":
-                    sl_adj = st.radio("Stop-Loss Offset", ["Custom", "-1.0%", "-1.5%", "-2.0%"], horizontal=True, key="sim_sl_adj")
-                    mult_sl = {"Custom": 0.985, "-1.0%": 0.99, "-1.5%": 0.985, "-2.0%": 0.98}[sl_adj]
-                    def_sl = round(lp_sell * mult_sl, 6) if lp_sell > 0 else 0.0
-                    tgt_sell = st.number_input("Custom Stop-Loss Price ($)", min_value=0.0, value=def_sl, step=0.0001, format="%.6f", key="sim_sell_sl")
+                otype_sell = st.radio("Sell Order Mode", rules["order_types"], horizontal=True, key="sim_sell_type")
+                sc_p1, sc_p2 = st.columns(2)
+                def_tp = round(base_ref * 1.015, 6) if base_ref > 0 else 0.0
+                def_sl = round(lp_sell * 0.985, 6) if lp_sell > 0 else 0.0
+                custom_tp_s = sc_p1.number_input("Custom Sell Limit / TP ($)", min_value=0.0, value=def_tp, step=0.0001, format="%.6f", key="sim_sell_tp")
+                custom_sl_s = sc_p2.number_input("Custom Stop-Loss Price ($)", min_value=0.0, value=def_sl, step=0.0001, format="%.6f", key="sim_sell_sl")
 
+                tgt_sell = custom_tp_s if otype_sell == "LIMIT" else (custom_sl_s if otype_sell == "STOP_LOSS" else 0.0)
                 if st.button("🔴 Place Sell Order", key="sim_sell_submit", use_container_width=True, disabled=(sell_qty <= 0)):
                     ok, msg = place_sell_order(uname, sel_hk[0], sel_hk[1], otype_sell, sell_qty, target_price=tgt_sell)
                     if ok:
@@ -455,10 +351,10 @@ def render_learner_portal(user_info):
         st.markdown("#### 🎓 Academy Curriculum & Shariah Spot Principles")
         with st.expander("📘 Lesson 1: Shariah-Compliant Spot vs. Leveraged Futures", expanded=True):
             st.write("In Spot trading, you acquire direct ownership of the underlying digital asset without debt, interest, or leveraged derivatives. This academy exclusively teaches 100% Spot execution.")
-        with st.expander("📗 Lesson 2: Reading Candlesticks, EMA(20) & RSI(14)", expanded=True):
-            st.write("Green candles closing above the golden EMA(20) line with healthy RSI(14) between 45 and 68 signal constructive momentum. Red candles below EMA(20) or RSI above 70 warn you to wait patiently.")
+        with st.expander("📗 Lesson 2: Reading Live Candlesticks, EMA & RSI", expanded=True):
+            st.write("Green candles closing above the moving average with healthy RSI momentum signal constructive strength. Red candles below the moving average warn you to wait patiently.")
         with st.expander("📙 Lesson 3: Securing 1%–2% Disciplined Profits & Break-Even", expanded=True):
-            st.write("Professional spot learners do not chase 20% overnight pumps. Securing a consistent 1% to 2% net profit via Limit Sell orders—and moving Stop-Loss to Break-Even once price approaches Target 1—compounds capital safely over time.")
+            st.write("Securing a consistent 1% to 2% net profit via Limit Sell orders—and moving Stop-Loss to Break-Even once price approaches Target 1—compounds capital safely over time.")
         st.divider()
         st.markdown(f"**🪙 Permitted Halal Spot Assets in Your Plan ({len(allowed_coins)}):**")
         st.write(", ".join(allowed_coins))
@@ -515,7 +411,3 @@ def render_learner_portal(user_info):
             if st.button("🔑 Update Password", key="set_upd_pw_btn"):
                 ok_p, msg_p = change_customer_password(uname, old_pw, new_pw)
                 (st.success if ok_p else st.error)(msg_p)
-
-    if st.session_state.get("sim_live_stream"):
-        time.sleep(10)
-        st.rerun()
