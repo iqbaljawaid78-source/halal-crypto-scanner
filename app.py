@@ -80,13 +80,46 @@ if not st.session_state.authenticated:
     c1, c2, c3 = st.columns([1, 1.1, 1])
     with c2:
         with st.container(border=True):
-            st.markdown("### ◈ SHARIAH QUANT TERMINAL")
-            st.caption("Institutional Multi-Timeframe Scanner & Risk Engine")
+            st.markdown("### ◈ SHARIAH SPOT ACADEMY & TERMINAL")
+            st.caption("Educational Spot Practice & Multi-Timeframe Desk")
             now_ts = time.time()
             if now_ts < st.session_state.lock_until:
                 rem = int(st.session_state.lock_until - now_ts)
                 st.error(f"Too many failed attempts. Locked for {rem}s.")
                 st.stop()
+            user = st.text_input("Username / Operator ID")
+            pwd = st.text_input("Password / Access Key", type="password")
+            if st.button("Sign In", use_container_width=True, type="primary"):
+                res = _verify_credentials(user, pwd)
+                if res:
+                    st.session_state.authenticated = True
+                    st.session_state["auth_role"] = "admin"
+                    st.session_state["learner_user"] = None
+                    st.session_state.login_attempts = 0
+                    st.rerun()
+                else:
+                    from user_auth import authenticate_customer
+                    ok_c, msg_c, c_row = authenticate_customer(user, pwd)
+                    if ok_c and c_row:
+                        st.session_state.authenticated = True
+                        st.session_state["auth_role"] = "learner"
+                        st.session_state["learner_user"] = c_row
+                        st.session_state.login_attempts = 0
+                        st.rerun()
+                    else:
+                        st.session_state.login_attempts += 1
+                        if st.session_state.login_attempts >= 5:
+                            st.session_state.lock_until = time.time() + 300
+                            st.session_state.login_attempts = 0
+                            st.error("5 wrong tries. Locked for 5 minutes.")
+                        else:
+                            st.error(f"{msg_c} ({st.session_state.login_attempts}/5)")
+    st.stop()
+
+if st.session_state.get("auth_role") == "learner" and st.session_state.get("learner_user"):
+    from learner_portal import render_learner_portal
+    render_learner_portal(st.session_state["learner_user"])
+    st.stop()
             user = st.text_input("Operator ID")
             pwd = st.text_input("Access Key", type="password")
             if st.button("Sign In", use_container_width=True, type="primary"):
@@ -546,3 +579,6 @@ with tab_tracker:
         if st.button("▶ Run Feature Study Now", key="run_feat_study_btn"):
             from feature_study import build_feature_study_report
             st.code(build_feature_study_report(), language="text")
+    with st.expander("👥 Customer Accounts & Educational Plans (Admin)"):
+        from admin_users_ui import render_admin_users_panel
+        render_admin_users_panel()
