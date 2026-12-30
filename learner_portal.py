@@ -1,7 +1,9 @@
+import altair as alt
 import pandas as pd
 import streamlit as st
 from plans_config import EDUCATIONAL_DISCLAIMER, PLANS_CONFIG, get_plan_rules
 from ui_layout import HALAL_COINS_LIST
+from engine import evaluate_btc_guard
 from user_auth import update_customer_plan_or_status, change_customer_password
 from academy_signals import render_educational_signals_tab
 from spot_sim import (
@@ -16,16 +18,20 @@ from spot_sim import (
 
 PORTAL_HEADER_CSS = """
 <style>
+[data-testid="stToolbar"], [data-testid="stHeaderActionElements"], [data-testid="manage-app-button"], .stAppDeployButton, #MainMenu, footer {
+    display: none !important;
+    visibility: hidden !important;
+}
 .acad-banner {
     background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, #111827 100%);
     border: 1px solid rgba(212, 175, 55, 0.45);
     border-radius: 14px;
-    padding: 18px 24px;
-    margin-bottom: 12px;
+    padding: 16px 22px;
+    margin-bottom: 10px;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
 }
 .acad-banner-title {
-    font-size: 1.50rem;
+    font-size: 1.45rem;
     font-weight: 800;
     background: linear-gradient(90deg, #fde047, #d4af37, #fef08a);
     -webkit-background-clip: text;
@@ -34,7 +40,7 @@ PORTAL_HEADER_CSS = """
 }
 .acad-banner-sub {
     color: #cbd5e1;
-    font-size: 0.90rem;
+    font-size: 0.88rem;
     margin-top: 4px;
 }
 .acad-disc {
@@ -43,12 +49,65 @@ PORTAL_HEADER_CSS = """
     border-left: 3px solid #d4af37;
     border-radius: 8px;
     padding: 8px 14px;
-    font-size: 0.80rem;
+    font-size: 0.78rem;
     color: #94a3b8;
-    margin-bottom: 16px;
+    margin-bottom: 14px;
 }
 </style>
 """
+
+def _render_candlestick_chart(chart_df, symbol, exchange, tf_sel):
+    df_c = chart_df.copy()
+    df_c["Color"] = df_c.apply(lambda r: "#10b981" if r["Close"] >= r["Open"] else "#ef4444", axis=1)
+    y_min = float(df_c["Low"].min()) * 0.9985
+    y_max = float(df_c["High"].max()) * 1.0015
+
+    base = alt.Chart(df_c).encode(
+        x=alt.X("Time:N", axis=alt.Axis(labelAngle=-45, labelOverlap=True, title=None)),
+        color=alt.Color("Color:N", scale=None, legend=None),
+        tooltip=["Time", "Open", "High", "Low", "Close", "Volume"],
+    )
+    wick = base.mark_rule(size=1.5).encode(
+        y=alt.Y("Low:Q", scale=alt.Scale(domain=[y_min, y_max]), title="Price (USDT)"),
+        y2="High:Q",
+    )
+    body = base.mark_bar(size=7).encode(
+        y="Open:Q",
+        y2="Close:Q",
+    )
+    chart = (wick + body).properties(height=280, title=f"{symbol}/USDT ({exchange} · {tf_sel} Candlestick Chart)").interactive()
+    st.altair_chart(chart, use_container_width=True)
+def _render_candle_entry_lesson(chart_df, symbol):
+    if chart_df is None or len(chart_df) < 10:
+        return
+    last_row = chart_df.iloc[-1]
+    prev_row = chart_df.iloc[-2]
+    ema10 = float(chart_df["Close"].tail(10).mean())
+    last_c = float(last_row["Close"])
+    last_o = float(last_row["Open"])
+    prev_h = float(prev_row["High"])
+    is_green = last_c >= last_o
+    above_ema = last_c > ema10
+    broke_prev = last_c > prev_h
+
+    if is_green and above_ema and broke_prev:
+        st.success(
+            f"🟢 **Candle Structure Lesson ({symbol}): READY FOR PRACTICE ENTRY** — "
+            f"The latest candle closed green above the 10-candle average (${ema10:,.5f}) and cleared the prior candle high (${prev_h:,.5f}). "
+            f"**Profit Discipline Rule:** Aim to secure **1% to 2% net profit** via a Limit Sell order rather than waiting for unrealistic spikes."
+        )
+    elif is_green and above_ema:
+        st.info(
+            f"🟡 **Candle Structure Lesson ({symbol}): CONSTRUCTIVE — WAIT FOR BREAKOUT** — "
+            f"Price is holding above its short-term moving average (${ema10:,.5f}), but has not yet broken the previous candle high (${prev_h:,.5f}). "
+            f"**Academy Tip:** Let the candle confirm strength, and always target a disciplined **1%–2% profit** exit."
+        )
+    else:
+        st.warning(
+            f"🔴 **Candle Structure Lesson ({symbol}): NOT READY — PATIENCE ADVISED** — "
+            f"Price is currently below short-term momentum (${ema10:,.5f}) or showing a red pullback candle. "
+            f"**Academy Tip:** Avoid catching falling candles; wait for a green reversal close and stick to **1%–2% disciplined targets**."
+        )
 
 def render_learner_portal(user_info):
     st.markdown(PORTAL_HEADER_CSS, unsafe_allow_html=True)
@@ -68,6 +127,7 @@ def render_learner_portal(user_info):
         st.success(f"🔔 {filled_now} of your open Limit/Stop-Loss practice orders just filled at live market price!")
 
     usdt_avail, locked_usdt, holdings, u_orders = get_user_portfolio(uname)
+
     h1, h2, h3 = st.columns([4, 1, 1])
     with h1:
         st.markdown(
@@ -90,8 +150,16 @@ def render_learner_portal(user_info):
             st.session_state["learner_user"] = None
             st.rerun()
 
-    st.markdown(f'<div class="acad-disc">{EDUCATIONAL_DISCLAIMER}</div>', unsafe_allow_html=True)
+    btc_safe, btc_tier, btc_status, btc_metrics, _ = evaluate_btc_guard("Binance")
+    btc_24h = btc_metrics.get("btc_24h_change", 0.0)
+    if btc_tier == "BULLISH":
+        st.success(f"🛡️ **BTC Market Regime:** {btc_status} | 24h Change: `{btc_24h:+.2f}%` — Favorable environment for disciplined 1%–2% spot practice.")
+    elif btc_tier == "TIER3_CRASH":
+        st.error(f"🚨 **BTC Market Regime:** {btc_status} | 24h Change: `{btc_24h:+.2f}%` — High volatility lock; preserve practice capital.")
+    else:
+        st.warning(f"⚠️ **BTC Market Regime:** {btc_status} | 24h Change: `{btc_24h:+.2f}%` — Cautious market; reduce trade size and wait for clear green candle breakouts.")
 
+    st.markdown(f'<div class="acad-disc">{EDUCATIONAL_DISCLAIMER}</div>', unsafe_allow_html=True)
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("💰 Available Practice USDT", f"${usdt_avail:,.2f}", f"Locked in Orders: ${locked_usdt:,.2f}")
     m2.metric("📦 Subscription Tier", rules["price_label"], f"{days_left} days left")
@@ -120,7 +188,7 @@ def render_learner_portal(user_info):
         sym_buy = top_c2.selectbox("Halal Spot Asset", allowed_coins, key="sim_buy_sym")
         tf_sel = top_c3.selectbox("Chart Timeframe", ["15m", "1h", "4h"], index=["15m", "1h", "4h"].index(st.session_state["sim_chart_tf"]), key="sim_tf_pick")
 
-        chart_df = get_spot_chart_df(sym_buy, ex_buy, interval=tf_sel, limit=72)
+        chart_df = get_spot_chart_df(sym_buy, ex_buy, interval=tf_sel, limit=60)
         lp_buy = get_live_spot_price(sym_buy, ex_buy)
         if lp_buy <= 0 and not chart_df.empty:
             lp_buy = float(chart_df["Close"].iloc[-1])
@@ -138,9 +206,11 @@ def render_learner_portal(user_info):
             k3.metric("Period Low", f"${lo_p:,.6f}")
             k4.metric("Candles Loaded", f"{len(chart_df)} ({tf_sel})")
 
-            st.line_chart(chart_df.set_index("Time")["Close"], height=230, color="#d4af37")
+            _render_candlestick_chart(chart_df, sym_buy, ex_buy, tf_sel)
+            _render_candle_entry_lesson(chart_df, sym_buy)
         else:
             st.info(f"**{ex_buy} Live Price ({sym_buy}/USDT):** `${lp_buy:,.6f}`" if lp_buy > 0 else "Fetching live market feed...")
+
         st.divider()
         b_col, s_col = st.columns(2)
         with b_col:
@@ -160,7 +230,6 @@ def render_learner_portal(user_info):
                     st.rerun()
                 else:
                     st.error(msg)
-
         with s_col:
             st.markdown("#### 🔴 Manual Sell Spot Order")
             if not holdings:
@@ -184,8 +253,8 @@ def render_learner_portal(user_info):
                 otype_sell = st.radio("Sell Order Type", rules["order_types"], horizontal=True, key="sim_sell_type")
                 tgt_sell = 0.0
                 if otype_sell == "LIMIT":
-                    def_tp = round(lp_sell * 1.015, 6) if lp_sell > 0 else 0.0
-                    tgt_sell = st.number_input("Limit Sell Target (above current)", min_value=0.0, value=def_tp, format="%.6f", key="sim_sell_tp")
+                    def_tp = round(h_info["avg_buy"] * 1.015, 6) if h_info["avg_buy"] > 0 else round(lp_sell * 1.015, 6)
+                    tgt_sell = st.number_input("Limit Sell Target (1%–2% Profit Zone)", min_value=0.0, value=def_tp, format="%.6f", key="sim_sell_tp")
                 elif otype_sell == "STOP_LOSS":
                     def_sl = round(lp_sell * 0.985, 6) if lp_sell > 0 else 0.0
                     tgt_sell = st.number_input("Stop-Loss Trigger (below current)", min_value=0.0, value=def_sl, format="%.6f", key="sim_sell_sl")
@@ -264,10 +333,10 @@ def render_learner_portal(user_info):
         st.markdown("#### 🎓 Academy Curriculum & Shariah Spot Principles")
         with st.expander("📘 Lesson 1: Shariah-Compliant Spot vs. Leveraged Futures", expanded=True):
             st.write("In Spot trading, you acquire direct ownership of the underlying digital asset without debt, interest, or leveraged derivatives. This academy exclusively teaches 100% Spot execution.")
-        with st.expander("📗 Lesson 2: Identifying Valid Breakout Structures"):
-            st.write("A valid breakout occurs when price clears a well-defined resistance zone backed by expanding volume. Practice entering on confirmed closes rather than chasing sudden spikes.")
-        with st.expander("📙 Lesson 3: Stop-Loss & Break-Even Risk Discipline"):
-            st.write("Always define your invalidation point before entering. Once price approaches Target 1, practice moving your Stop-Loss to your entry price (Break-Even) to eliminate downside risk.")
+        with st.expander("📗 Lesson 2: Reading Candlesticks & Breakout Readiness", expanded=True):
+            st.write("Green candles closing above the short-term moving average and clearing previous candle highs signal constructive momentum. Red candles below the moving average warn you to wait patiently rather than forcing an entry.")
+        with st.expander("📙 Lesson 3: Securing 1%–2% Disciplined Profits & Break-Even", expanded=True):
+            st.write("Professional spot learners do not chase 20% overnight pumps. Securing a consistent 1% to 2% net profit via Limit Sell orders—and moving Stop-Loss to Break-Even once price approaches Target 1—compounds capital safely over time.")
         st.divider()
         st.markdown(f"**🪙 Permitted Halal Spot Assets in Your Plan ({len(allowed_coins)}):**")
         st.write(", ".join(allowed_coins))
@@ -275,16 +344,11 @@ def render_learner_portal(user_info):
     with tab_plans:
         st.markdown("#### 💎 Educational Academy Plans & Enrollment")
         st.caption("Choose the learning tier that fits your pace — all plans are strictly educational practice environments.")
-        p_rows = []
-        for pv in PLANS_CONFIG.values():
-            p_rows.append({
-                "Plan": pv["label"],
-                "Fee / Duration": pv["price_label"],
-                "Practice Wallet": f"${pv['virtual_capital']:,.0f}",
-                "Exchanges": ", ".join(pv["exchanges"]),
-                "Order Types": ", ".join(pv["order_types"]),
-                "Highlights": pv["description"],
-            })
+        p_rows = [
+            {"Plan": pv["label"], "Fee / Duration": pv["price_label"], "Practice Wallet": f"${pv['virtual_capital']:,.0f}",
+             "Exchanges": ", ".join(pv["exchanges"]), "Order Types": ", ".join(pv["order_types"]), "Highlights": pv["description"]}
+            for pv in PLANS_CONFIG.values()
+        ]
         st.dataframe(pd.DataFrame(p_rows), use_container_width=True, hide_index=True)
         st.info("💳 **Enrollment & Upgrades:** Contact official Academy Support with your username and chosen plan tier to activate or upgrade your account.")
 
