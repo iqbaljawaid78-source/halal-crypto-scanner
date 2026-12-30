@@ -1,4 +1,5 @@
 === 1. GIT LOG SINCE 2026-12-23 ===
+2153d4a chore: update review/REVIEW_PACK.txt [skip ci]
 c9fcf4a Update learner_portal.py
 b470651 Update learner_portal.py
 a589bd0 Update learner_portal.py
@@ -159,8 +160,9 @@ aa473a7 Update scan_runner.py
 4c8241d Update helpers.py
 
 === 2. GIT DIFF --STAT SINCE 2026-12-23 ===
-learner_portal.py | 422 ++++++++++++++++++++++++++++++++----------------------
- 1 file changed, 253 insertions(+), 169 deletions(-)
+learner_portal.py      | 456 +++++++++++++++++++++++++------------------------
+ review/REVIEW_PACK.txt |  24 +--
+ 2 files changed, 244 insertions(+), 236 deletions(-)
 
 === 3. TARGETED DIFFS (SPECIFIC FUNCTIONS & FILES) ===
 --- engine.py (momentum eligibility) ---
