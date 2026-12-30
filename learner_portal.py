@@ -350,3 +350,96 @@ def render_learner_portal(user_info):
             st.dataframe(u_orders.iloc[::-1], use_container_width=True, hide_index=True)
         else:
             st.info("No practice orders placed yet.")
+    with tab_audit:
+        st.markdown("#### 📊 Personal Signal Tracker & Performance Audit")
+        if u_orders.empty:
+            st.info("Place and close practice trades on the Spot Desk to generate your performance audit.")
+        else:
+            filled_sells = u_orders[(u_orders["side"].astype(str).str.upper() == "SELL") & (u_orders["status"].astype(str).str.upper() == "FILLED")]
+            total_fees = pd.to_numeric(u_orders["fee_usdt"], errors="coerce").fillna(0.0).sum()
+            wins, losses, net_realized = 0, 0, 0.0
+            for note_s in filled_sells["note"].astype(str):
+                if "PnL:" in note_s:
+                    try:
+                        val_p = float(note_s.split("PnL:")[1].replace("$", "").strip())
+                        net_realized += val_p
+                        if val_p > 0:
+                            wins += 1
+                        elif val_p < 0:
+                            losses += 1
+                    except Exception:
+                        pass
+            tot_closed = wins + losses
+            win_rate = (wins / tot_closed * 100.0) if tot_closed > 0 else 0.0
+
+            a1, a2, a3, a4 = st.columns(4)
+            a1.metric("Closed Sell Trades", f"{tot_closed}", f"Wins: {wins} · Losses: {losses}")
+            a2.metric("Resolved Win Rate", f"{win_rate:.1f}%")
+            a3.metric("Net Realized PnL", f"${net_realized:+.2f}")
+            a4.metric("Total Practice Fees", f"${total_fees:.2f}")
+            st.dataframe(u_orders.iloc[::-1], use_container_width=True, hide_index=True)
+
+    with tab_lessons:
+        st.markdown("#### 🎓 Academy Curriculum & Shariah Spot Principles")
+        with st.expander("📘 Lesson 1: Shariah-Compliant Spot vs. Leveraged Futures", expanded=True):
+            st.write("In Spot trading, you acquire direct ownership of the underlying digital asset without debt, interest, or leveraged derivatives. This academy exclusively teaches 100% Spot execution.")
+        with st.expander("📗 Lesson 2: Reading Candlesticks & Entry Readiness", expanded=True):
+            st.write("Green candles closing above the short-term moving average and clearing previous candle highs signal constructive momentum. Red candles below the moving average warn you to wait patiently rather than forcing an entry.")
+        with st.expander("📙 Lesson 3: Securing 1%–2% Disciplined Profits & Break-Even", expanded=True):
+            st.write("Professional spot learners do not chase 20% overnight pumps. Securing a consistent 1% to 2% net profit via Limit Sell orders—and moving Stop-Loss to Break-Even once price approaches Target 1—compounds capital safely over time.")
+        st.divider()
+        st.markdown(f"**🪙 Permitted Halal Spot Assets in Your Plan ({len(allowed_coins)}):**")
+        st.write(", ".join(allowed_coins))
+
+    with tab_plans:
+        st.markdown("#### 💎 Educational Academy Plans & Enrollment")
+        st.caption("Choose the learning tier that fits your pace — all plans are strictly educational practice environments.")
+        p_rows = [
+            {"Plan": pv["label"], "Fee / Duration": pv["price_label"], "Practice Wallet": f"${pv['virtual_capital']:,.0f}",
+             "Exchanges": ", ".join(pv["exchanges"]), "Order Types": ", ".join(pv["order_types"]), "Highlights": pv["description"]}
+            for pv in PLANS_CONFIG.values()
+        ]
+        st.dataframe(pd.DataFrame(p_rows), use_container_width=True, hide_index=True)
+        st.info("💳 **Enrollment & Upgrades:** Contact official Academy Support with your username and chosen plan tier to activate or upgrade your account.")
+
+    with tab_set:
+        st.markdown("#### ⚙️ Learner Preferences & Account Settings")
+        sc1, sc2 = st.columns(2)
+        with sc1:
+            st.markdown("**🌓 Display Theme (Day / Night Mode)**")
+            theme_pick = st.radio(
+                "Select Interface Mode",
+                ["Dark", "Light"],
+                index=["Dark", "Light"].index(st.session_state["acad_theme"]),
+                horizontal=True,
+                key="set_theme_radio",
+            )
+            if theme_pick != st.session_state["acad_theme"]:
+                st.session_state["acad_theme"] = theme_pick
+                st.rerun()
+
+            st.divider()
+            st.markdown("**🎛️ Practice Desk Defaults**")
+            new_def_amt = st.number_input("Default Order Size (USDT)", min_value=5.0, max_value=float(rules["virtual_capital"]), value=float(st.session_state["sim_default_amt"]), step=5.0, key="set_def_amt")
+            new_def_tf = st.selectbox("Default Chart Timeframe", ["15m", "1h", "4h"], index=["15m", "1h", "4h"].index(st.session_state["sim_chart_tf"]), key="set_def_tf")
+            if st.button("💾 Save Desk Preferences", key="save_desk_prefs"):
+                st.session_state["sim_default_amt"] = new_def_amt
+                st.session_state["sim_chart_tf"] = new_def_tf
+                st.success("Preferences saved for this session.")
+
+            if rules.get("can_reset_wallet"):
+                st.divider()
+                st.markdown("**🔄 Reset Practice Wallet**")
+                st.caption(f"Restore your practice balance back to ${rules['virtual_capital']:,.0f} USDT.")
+                if st.button(f"Reset Wallet to ${rules['virtual_capital']:,.0f}", key="set_reset_wal_btn"):
+                    ok_r, msg_r = update_customer_plan_or_status(uname, reset_wallet=True)
+                    (st.success if ok_r else st.error)(msg_r)
+                    st.rerun()
+
+        with sc2:
+            st.markdown("**🔐 Change Account Password**")
+            old_pw = st.text_input("Current Password", type="password", key="set_old_pw")
+            new_pw = st.text_input("New Password (min 4 chars)", type="password", key="set_new_pw")
+            if st.button("🔑 Update Password", key="set_upd_pw_btn"):
+                ok_p, msg_p = change_customer_password(uname, old_pw, new_pw)
+                (st.success if ok_p else st.error)(msg_p)
