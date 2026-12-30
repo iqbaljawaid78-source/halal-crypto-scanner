@@ -276,23 +276,77 @@ def render_learner_portal(user_info):
                 default_lim = round(lp_buy * mult_b, 6) if lp_buy > 0 else 0.0
                 lim_buy = st.number_input("Limit Buy Price (adjust higher/lower)", min_value=0.0, value=default_lim, step=0.0001, format="%.6f", key="sim_buy_lim")
 
-            if st.button("🟢 Place Buy Order", key="sim_buy_submit", use_container_width=True):
-                ok, msg = place_buy_order(uname, ex_buy, sym_buy, otype_buy, spend_u, limit_price=lim_buy)
-                if ok:
-                    st.success(msg)
-                    st.rerun()
-                else:
-                    st.error(msg)
+        with s_col:
+            st.markdown("#### 🔴 Manual Sell Spot Order")
+            if not holdings:
+                st.info("No spot holdings available yet. Place a Buy order on the left to begin practicing.")
+            else:
+                hold_keys = list(holdings.keys())
+                sel_hk = st.selectbox(
+                    "Select Holding to Sell",
+                    hold_keys,
+                    format_func=lambda k: f"{k[1]} ({k[0]}) — Avail: {holdings[k]['avail_qty']:.4f}",
+                    key="sim_sell_pick",
+                )
+                h_info = holdings[sel_hk]
+                lp_sell = get_live_spot_price(sel_hk[1], sel_hk[0])
+                base_ref = h_info["avg_buy"] if h_info["avg_buy"] > 0 else lp_sell
+                st.caption(f"Avg Buy: **${h_info['avg_buy']:,.6f}** · Live: **${lp_sell:,.6f}** · Avail: **{h_info['avail_qty']:.4f} {sel_hk[1]}**")
 
-                if st.button(f"Reset Wallet to ${rules['virtual_capital']:,.0f}", key="set_reset_wal_btn"):
-                    ok_r, msg_r = update_customer_plan_or_status(uname, reset_wallet=True)
-                    (st.success if ok_r else st.error)(msg_r)
-                    st.rerun()
+                pct_sell = st.select_slider("Sell Allocation %", options=[25, 50, 75, 100], value=50, key="sim_sell_pct")
+                sell_qty = round(h_info["avail_qty"] * (pct_sell / 100.0), 6)
+                st.caption(f"Order Quantity: **{sell_qty:.6f} {sel_hk[1]}**")
 
-        with sc2:
-            st.markdown("**🔐 Change Account Password**")
-            old_pw = st.text_input("Current Password", type="password", key="set_old_pw")
-            new_pw = st.text_input("New Password (min 4 chars)", type="password", key="set_new_pw")
-            if st.button("🔑 Update Password", key="set_upd_pw_btn"):
-                ok_p, msg_p = change_customer_password(uname, old_pw, new_pw)
-                (st.success if ok_p else st.error)(msg_p)
+                otype_sell = st.radio("Sell Order Type", rules["order_types"], horizontal=True, key="sim_sell_type")
+                tgt_sell = 0.0
+                if otype_sell == "LIMIT":
+                    tp_adj = st.radio("Quick Profit Target", ["Custom", "+1.0%", "+1.5%", "+2.0%"], horizontal=True, key="sim_tp_adj")
+                    mult_tp = {"Custom": 1.015, "+1.0%": 1.01, "+1.5%": 1.015, "+2.0%": 1.02}[tp_adj]
+                    def_tp = round(base_ref * mult_tp, 6) if base_ref > 0 else 0.0
+                    tgt_sell = st.number_input("Limit Sell Price (adjust higher/lower)", min_value=0.0, value=def_tp, step=0.0001, format="%.6f", key="sim_sell_tp")
+                elif otype_sell == "STOP_LOSS":
+                    sl_adj = st.radio("Quick Stop-Loss Offset", ["Custom", "-1.0%", "-1.5%", "-2.0%"], horizontal=True, key="sim_sl_adj")
+                    mult_sl = {"Custom": 0.985, "-1.0%": 0.99, "-1.5%": 0.985, "-2.0%": 0.98}[sl_adj]
+                    def_sl = round(lp_sell * mult_sl, 6) if lp_sell > 0 else 0.0
+                    tgt_sell = st.number_input("Stop-Loss Price (adjust higher/lower)", min_value=0.0, value=def_sl, step=0.0001, format="%.6f", key="sim_sell_sl")
+
+                if st.button("🔴 Place Sell Order", key="sim_sell_submit", use_container_width=True, disabled=(sell_qty <= 0)):
+                    ok, msg = place_sell_order(uname, sel_hk[0], sel_hk[1], otype_sell, sell_qty, target_price=tgt_sell)
+                    if ok:
+                        st.success(msg)
+                        st.rerun()
+                    else:
+                        st.error(msg)
+
+    with tab_hold:
+        st.markdown("#### 💼 Active Spot Holdings")
+        if holdings:
+            h_rows = []
+            for (ex_n, sym_n), hv in holdings.items():
+                cur_p = get_live_spot_price(sym_n, ex_n)
+                cur_val = hv["qty"] * cur_p if cur_p > 0 else hv["cost_usdt"]
+                unr_pnl = cur_val - hv["cost_usdt"]
+                h_rows.append({
+                    "Exchange": ex_n, "Coin": sym_n, "Total Qty": round(hv["qty"], 6),
+                    "Available Qty": round(hv["avail_qty"], 6), "Avg Buy ($)": round(hv["avg_buy"], 6),
+                    "Live Price ($)": round(cur_p, 6), "Value ($)": round(cur_val, 2), "Unrealized PnL ($)": f"{unr_pnl:+.2f}",
+                })
+            st.dataframe(pd.DataFrame(h_rows), use_container_width=True, hide_index=True)
+        else:
+            st.info("No active spot holdings.")
+
+        st.markdown("#### 📜 Open & Completed Practice Orders")
+        if not u_orders.empty:
+            open_ords = u_orders[u_orders["status"].astype(str).str.upper() == "OPEN"]
+            if not open_ords.empty:
+                st.markdown("**⏳ Open Limit / Stop-Loss Orders:**")
+                for _, orow in open_ords.iterrows():
+                    oc1, oc2 = st.columns([4, 1])
+                    oc1.write(f"`{orow['order_id']}` | **{orow['side']} {orow['order_type']}** {orow['qty']} {orow['symbol']} ({orow['exchange']}) @ `${orow['limit_price']}`")
+                    if oc2.button("❌ Cancel", key=f"can_{orow['order_id']}"):
+                        ok, msg = cancel_sim_order(uname, orow["order_id"])
+                        (st.success if ok else st.warning)(msg)
+                        st.rerun()
+            st.dataframe(u_orders.iloc[::-1], use_container_width=True, hide_index=True)
+        else:
+            st.info("No practice orders placed yet.")
