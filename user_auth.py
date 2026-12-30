@@ -169,6 +169,22 @@ def authenticate_customer(username, plain_password):
             days_left = max(0, (exp_dt - now_dt).days)
         except Exception:
             pass
+def change_customer_password(username, old_password, new_password):
+    u_clean = str(username or "").strip().lower()
+    if len(str(new_password or "")) < 4:
+        return False, "New password must be at least 4 characters long."
+    df = load_users()
+    if df.empty:
+        return False, "Account not found."
+    mask = df["username"].astype(str).str.strip().str.lower() == u_clean
+    if not mask.any():
+        return False, "Account not found."
+    idx = df[mask].index[0]
+    if not _verify_password(old_password, df.at[idx, "password_hash"]):
+        return False, "Current password is incorrect."
+    df.at[idx, "password_hash"] = _hash_password(new_password)
+    _save_all_users(df)
+    return True, "Password updated successfully."
 
     row["days_left"] = days_left
     row["plan_rules"] = get_plan_rules(row.get("plan", "FREE"))
