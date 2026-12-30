@@ -97,31 +97,31 @@ def _educational_touch_text(bucket, entry_p, sl_p, t1_p, t2_p):
     if bucket == "momentum":
         setup_title = "⚡ Momentum Breakout Structure"
         lesson = (
-            "قیمت نے حالیہ مزاحمت (Resistance) کو تیز خریداری کے دباؤ کے ساتھ عبور کیا ہے۔ "
-            "تعلیمی اصول: بریک آؤٹ کی تصدیق کے بعد منظم پوزیشن سائز کے ساتھ مشق کریں۔"
+            "Price has cleared a recent resistance zone with strong buying volume. "
+            "Academy Principle: Wait for candle confirmation and practice disciplined position sizing rather than chasing."
         )
     elif bucket == "top_movers":
         setup_title = "🚀 High-Volume Trend Continuation"
         lesson = (
-            "یہ کوائن مارکیٹ کی مجموعی رفتار سے نمایاں برتری دکھا رہا ہے۔ "
-            "تعلیمی اصول: تیز حرکت والے کوائنز میں اسٹاپ لاس کا نظم و ضبط سب سے اہم ہے۔"
+            "This asset is outperforming the broader market pace with sustained liquidity. "
+            "Academy Principle: Fast-moving assets require strict stop-loss discipline to protect virtual capital."
         )
     elif bucket == "rs":
         setup_title = "🧭 BTC-Independent Relative Strength"
         lesson = (
-            "مارکیٹ کے دباؤ کے باوجود یہ کوائن اپنی سپورٹ سطح برقرار رکھے ہوئے ہے۔ "
-            "تعلیمی اصول: ایسے کوائنز مارکیٹ سنبھلنے پر عموماً تیز ردِعمل دکھاتے ہیں۔"
+            "Despite broader market pressure, this coin is holding its structural support cleanly. "
+            "Academy Principle: Relative strength leaders often respond first when market sentiment stabilizes."
         )
     else:
         setup_title = "🎯 Optimal Multi-Timeframe Alignment"
         lesson = (
-            "مختصر اور درمیانی دورانیے کے چارٹس ایک ہی مثبت سمت میں ہم آہنگ ہیں۔ "
-            "تعلیمی اصول: صبر اور متوازن رسک مینجمنٹ کی مشق کے لیے موزوں کیس اسٹڈی۔"
+            "Short- and medium-term structures are aligned in the same constructive direction. "
+            "Academy Principle: Ideal case study for practicing patient entries and balanced risk-to-reward."
         )
 
     be_rule = (
-        f"🛡️ Break-Even & Risk Lesson (R:R ≈ 1 : {rr_ratio}): ابتدائی رسک {risk_pct:.2f}% ہے — "
-        f"جب قیمت ہدف 1 (+{t1_gain:.2f}%) کے قریب پہنچے تو Stop-Loss اوپر لا کر انٹری قیمت (${entry_p:,.5f}) پر منتقل کرنے کی مشق کریں۔"
+        f"🛡️ Break-Even & Risk Lesson (R:R ≈ 1 : {rr_ratio}): Initial risk is {risk_pct:.2f}% — "
+        f"When price approaches Target 1 (+{t1_gain:.2f}%), practice moving your Stop-Loss up to your entry price (${entry_p:,.5f}) to lock in a risk-free position."
     )
     return setup_title, lesson, be_rule, rr_ratio
 
@@ -155,19 +155,19 @@ def render_educational_signals_tab(plan_code, allowed_coins):
     rules = get_plan_rules(plan_code)
     quotas = rules.get("daily_quotas", {})
 
-    st.markdown("#### 📡 روزانہ تعلیمی کیس اسٹڈیز (Live Educational Case Studies)")
+    st.markdown("#### 📡 Daily Educational Case Studies")
     st.caption(
-        f"آپ کے پلان ({rules['label']}) کا روزانہ کوٹہ: "
+        f"Your Plan ({rules['label']}) Daily Quota: "
         f"Optimal={quotas.get('optimal', 0)} · Momentum={quotas.get('momentum', 0)} · "
         f"Top Movers={quotas.get('top_movers', 0)} · BTC-Independent={quotas.get('rs', 0)}"
     )
 
     if not rules.get("has_rs"):
-        st.info("💡 **BTC-Independent Relative Strength** کیس اسٹڈیز اور لامحدود روزانہ سیٹ اپس **Monthly Pro ($50)** اور **Yearly VIP ($500)** پلانز میں کھلتے ہیں۔")
+        st.info("💡 **BTC-Independent Relative Strength** case studies and unlimited daily setups unlock in **Monthly Pro ($50)** and **Yearly VIP ($500)** plans.")
 
     sigs = get_daily_plan_signals(plan_code, allowed_coins_set=set(allowed_coins))
     if not sigs:
-        st.info("ابھی کوئی تازہ تعلیمی کیس اسٹڈی دستیاب نہیں ہے—تھوڑی دیر بعد دوبارہ چیک کریں۔")
+        st.info("No new educational case studies available right now — check back shortly.")
         return
 
     for idx, s in enumerate(sigs, start=1):
@@ -186,7 +186,7 @@ def render_educational_signals_tab(plan_code, allowed_coins):
         b = _classify_signal_bucket(s)
         title, lesson, be_rule, rr_ratio = _educational_touch_text(b, entry_p, sl_p, t1_p, t2_p)
         btc_t = str(s.get("btc_tier", "BULLISH")).strip().upper()
-        regime_badge = "🟢 سازگار مارکیٹ ماحول" if btc_t == "BULLISH" else "🟡 محتاط مارکیٹ ماحول"
+        regime_badge = "🟢 Constructive Market Regime" if btc_t == "BULLISH" else "🟡 Cautious Market Regime"
 
         card_html = f"""
         <div class="acad-card">
