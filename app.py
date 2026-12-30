@@ -120,26 +120,6 @@ if st.session_state.get("auth_role") == "learner" and st.session_state.get("lear
     from learner_portal import render_learner_portal
     render_learner_portal(st.session_state["learner_user"])
     st.stop()
-            user = st.text_input("Operator ID")
-            pwd = st.text_input("Access Key", type="password")
-            if st.button("Sign In", use_container_width=True, type="primary"):
-                res = _verify_credentials(user, pwd)
-                if res is None:
-                    st.error("APP_USER / APP_PASS missing in st.secrets.")
-                elif res:
-                    st.session_state.authenticated = True
-                    st.session_state.login_attempts = 0
-                    st.rerun()
-                else:
-                    st.session_state.login_attempts += 1
-                    if st.session_state.login_attempts >= 5:
-                        st.session_state.lock_until = time.time() + 300
-                        st.session_state.login_attempts = 0
-                        st.error("5 wrong tries. Locked for 5 minutes.")
-                    else:
-                        st.error(f"Invalid credentials ({st.session_state.login_attempts}/5).")
-    st.stop()
-
 def send_ntfy(topic, title, message):
     if topic.strip():
         try:
