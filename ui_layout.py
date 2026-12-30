@@ -22,7 +22,7 @@ def apply_theme():
     st.markdown(
         """
         <style>
-        [data-testid="stToolbar"], [data-testid="stHeaderActionElements"], #MainMenu, footer {display: none !important; visibility: hidden !important;}
+[data-testid="stToolbar"], [data-testid="stHeaderActionElements"], [data-testid="manage-app-button"], .stAppDeployButton, #MainMenu, footer {display: none !important; visibility: hidden !important;}
         @import url('https://googleapis.com');
 
         /* Faiz Lahori Nastaliq (local) -> Noto Nastaliq Urdu (web) + automatic RTL per paragraph */
