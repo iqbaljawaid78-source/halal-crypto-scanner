@@ -16,46 +16,89 @@ from spot_sim import (
     cancel_sim_order,
 )
 
-PORTAL_HEADER_CSS = """
-<style>
-[data-testid="stToolbar"], [data-testid="stHeaderActionElements"], [data-testid="manage-app-button"], .stAppDeployButton, #MainMenu, footer {
-    display: none !important;
-    visibility: hidden !important;
-}
-.acad-banner {
-    background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, #111827 100%);
-    border: 1px solid rgba(212, 175, 55, 0.45);
-    border-radius: 14px;
-    padding: 16px 22px;
-    margin-bottom: 10px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-}
-.acad-banner-title {
-    font-size: 1.45rem;
-    font-weight: 800;
-    background: linear-gradient(90deg, #fde047, #d4af37, #fef08a);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    margin: 0;
-}
-.acad-banner-sub {
-    color: #cbd5e1;
-    font-size: 0.88rem;
-    margin-top: 4px;
-}
-.acad-disc {
-    background: rgba(15, 23, 42, 0.85);
-    border: 1px solid rgba(148, 163, 184, 0.25);
-    border-left: 3px solid #d4af37;
-    border-radius: 8px;
-    padding: 8px 14px;
-    font-size: 0.78rem;
-    color: #94a3b8;
-    margin-bottom: 14px;
-}
-</style>
-"""
+def _get_portal_css(theme_mode="Dark"):
+    is_light = str(theme_mode).strip().lower() == "light"
+    bg_override = """
+        .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
+            background-color: #f8fafc !important;
+            color: #0f172a !important;
+        }
+        .stMarkdown, .stText, p, label, h1, h2, h3, h4, h5, span {
+            color: #0f172a !important;
+        }
+        [data-testid="stMetricValue"] { color: #0f172a !important; }
+    """ if is_light else ""
 
+    return f"""
+    <style>
+    [data-testid="stToolbar"], [data-testid="stHeaderActionElements"], [data-testid="manage-app-button"],
+    [data-testid="stStatusWidget"], .stAppDeployButton, div[class*="viewerBadge"],
+    a[href*="share.streamlit.io"], #MainMenu, footer {{
+        display: none !important;
+        visibility: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+    }}
+    {bg_override}
+    .acad-banner {{
+        background: linear-gradient(135deg, #090d16 0%, #17153b 55%, #0f172a 100%);
+        border: 1px solid rgba(212, 175, 55, 0.55);
+        border-radius: 14px;
+        padding: 16px 22px;
+        margin-bottom: 10px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }}
+    .acad-banner-title {{
+        font-size: 1.45rem;
+        font-weight: 800;
+        background: linear-gradient(90deg, #fde047, #d4af37, #fef08a);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        margin: 0;
+    }}
+    .acad-banner-sub {{
+        color: #cbd5e1 !important;
+        font-size: 0.88rem;
+        margin-top: 4px;
+    }}
+    .neon-btc-box {{
+        background: #050811;
+        border-radius: 12px;
+        padding: 14px 20px;
+        margin-bottom: 12px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-family: 'Courier New', monospace;
+        letter-spacing: 0.6px;
+    }}
+    .neon-green {{
+        border: 1.5px solid #10b981;
+        box-shadow: 0 0 14px rgba(16, 185, 129, 0.55), inset 0 0 10px rgba(16, 185, 129, 0.2);
+        color: #34d399 !important;
+    }}
+    .neon-amber {{
+        border: 1.5px solid #f59e0b;
+        box-shadow: 0 0 14px rgba(245, 158, 11, 0.55), inset 0 0 10px rgba(245, 158, 11, 0.2);
+        color: #fbbf24 !important;
+    }}
+    .neon-red {{
+        border: 1.5px solid #ef4444;
+        box-shadow: 0 0 14px rgba(239, 68, 68, 0.6), inset 0 0 10px rgba(239, 68, 68, 0.25);
+        color: #f87171 !important;
+    }}
+    .acad-disc {{
+        background: rgba(15, 23, 42, 0.9);
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        border-left: 3px solid #d4af37;
+        border-radius: 8px;
+        padding: 8px 14px;
+        font-size: 0.78rem;
+        color: #cbd5e1 !important;
+        margin-bottom: 14px;
+    }}
+    </style>
+    """
 def _render_candlestick_chart(chart_df, symbol, exchange, tf_sel):
     df_c = chart_df.copy()
     df_c["Color"] = df_c.apply(lambda r: "#10b981" if r["Close"] >= r["Open"] else "#ef4444", axis=1)
@@ -77,6 +120,7 @@ def _render_candlestick_chart(chart_df, symbol, exchange, tf_sel):
     )
     chart = (wick + body).properties(height=280, title=f"{symbol}/USDT ({exchange} · {tf_sel} Candlestick Chart)").interactive()
     st.altair_chart(chart, use_container_width=True)
+
 def _render_candle_entry_lesson(chart_df, symbol):
     if chart_df is None or len(chart_df) < 10:
         return
@@ -110,17 +154,19 @@ def _render_candle_entry_lesson(chart_df, symbol):
         )
 
 def render_learner_portal(user_info):
-    st.markdown(PORTAL_HEADER_CSS, unsafe_allow_html=True)
+    if "acad_theme" not in st.session_state:
+        st.session_state["acad_theme"] = "Dark"
+    if "sim_default_amt" not in st.session_state:
+        st.session_state["sim_default_amt"] = 50.0
+    if "sim_chart_tf" not in st.session_state:
+        st.session_state["sim_chart_tf"] = "1h"
+
+    st.markdown(_get_portal_css(st.session_state["acad_theme"]), unsafe_allow_html=True)
 
     uname = str(user_info.get("username", "")).strip().lower()
     plan_code = str(user_info.get("plan", "FREE")).strip().upper()
     rules = get_plan_rules(plan_code)
     days_left = int(user_info.get("days_left", 0))
-
-    if "sim_default_amt" not in st.session_state:
-        st.session_state["sim_default_amt"] = 50.0
-    if "sim_chart_tf" not in st.session_state:
-        st.session_state["sim_chart_tf"] = "1h"
 
     filled_now = sync_open_sim_orders(uname)
     if filled_now > 0:
@@ -152,13 +198,18 @@ def render_learner_portal(user_info):
 
     btc_safe, btc_tier, btc_status, btc_metrics, _ = evaluate_btc_guard("Binance")
     btc_24h = btc_metrics.get("btc_24h_change", 0.0)
-    if btc_tier == "BULLISH":
-        st.success(f"🛡️ **BTC Market Regime:** {btc_status} | 24h Change: `{btc_24h:+.2f}%` — Favorable environment for disciplined 1%–2% spot practice.")
-    elif btc_tier == "TIER3_CRASH":
-        st.error(f"🚨 **BTC Market Regime:** {btc_status} | 24h Change: `{btc_24h:+.2f}%` — High volatility lock; preserve practice capital.")
-    else:
-        st.warning(f"⚠️ **BTC Market Regime:** {btc_status} | 24h Change: `{btc_24h:+.2f}%` — Cautious market; reduce trade size and wait for clear green candle breakouts.")
-
+    btc_live = get_live_spot_price("BTC", "Binance")
+    neon_cls = "neon-green" if btc_tier == "BULLISH" else ("neon-red" if btc_tier == "TIER3_CRASH" else "neon-amber")
+    neon_dot = "🟢" if btc_tier == "BULLISH" else ("🚨" if btc_tier == "TIER3_CRASH" else "🟡")
+    st.markdown(
+        f"""
+        <div class="neon-btc-box {neon_cls}">
+            <div>{neon_dot} <strong>BTC DIGITAL PULSE:</strong> {btc_status}</div>
+            <div>BTC/USDT: <strong>${btc_live:,.2f}</strong> ({btc_24h:+.2f}% 24h)</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
     st.markdown(f'<div class="acad-disc">{EDUCATIONAL_DISCLAIMER}</div>', unsafe_allow_html=True)
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("💰 Available Practice USDT", f"${usdt_avail:,.2f}", f"Locked in Orders: ${locked_usdt:,.2f}")
@@ -220,8 +271,10 @@ def render_learner_portal(user_info):
             spend_u = st.number_input("Practice Amount (USDT)", min_value=5.0, max_value=max(5.0, float(usdt_avail)), value=max(5.0, def_amt), step=5.0, key="sim_buy_amt")
             lim_buy = 0.0
             if otype_buy == "LIMIT":
-                default_lim = round(lp_buy * 0.985, 6) if lp_buy > 0 else 0.0
-                lim_buy = st.number_input("Limit Buy Price (below current)", min_value=0.0, value=default_lim, format="%.6f", key="sim_buy_lim")
+                buy_adj = st.radio("Quick Price Discount", ["Custom", "-0.5%", "-1.0%", "-2.0%"], horizontal=True, key="sim_buy_adj")
+                mult_b = {"Custom": 0.99, "-0.5%": 0.995, "-1.0%": 0.99, "-2.0%": 0.98}[buy_adj]
+                default_lim = round(lp_buy * mult_b, 6) if lp_buy > 0 else 0.0
+                lim_buy = st.number_input("Limit Buy Price (adjust higher/lower)", min_value=0.0, value=default_lim, step=0.0001, format="%.6f", key="sim_buy_lim")
 
             if st.button("🟢 Place Buy Order", key="sim_buy_submit", use_container_width=True):
                 ok, msg = place_buy_order(uname, ex_buy, sym_buy, otype_buy, spend_u, limit_price=lim_buy)
@@ -230,144 +283,7 @@ def render_learner_portal(user_info):
                     st.rerun()
                 else:
                     st.error(msg)
-        with s_col:
-            st.markdown("#### 🔴 Manual Sell Spot Order")
-            if not holdings:
-                st.info("No spot holdings available yet. Place a Buy order on the left to begin practicing.")
-            else:
-                hold_keys = list(holdings.keys())
-                sel_hk = st.selectbox(
-                    "Select Holding to Sell",
-                    hold_keys,
-                    format_func=lambda k: f"{k[1]} ({k[0]}) — Avail: {holdings[k]['avail_qty']:.4f}",
-                    key="sim_sell_pick",
-                )
-                h_info = holdings[sel_hk]
-                lp_sell = get_live_spot_price(sel_hk[1], sel_hk[0])
-                st.caption(f"Avg Buy: **${h_info['avg_buy']:,.6f}** · Live: **${lp_sell:,.6f}** · Avail: **{h_info['avail_qty']:.4f} {sel_hk[1]}**")
 
-                pct_sell = st.select_slider("Sell Allocation %", options=[25, 50, 75, 100], value=50, key="sim_sell_pct")
-                sell_qty = round(h_info["avail_qty"] * (pct_sell / 100.0), 6)
-                st.caption(f"Order Quantity: **{sell_qty:.6f} {sel_hk[1]}**")
-
-                otype_sell = st.radio("Sell Order Type", rules["order_types"], horizontal=True, key="sim_sell_type")
-                tgt_sell = 0.0
-                if otype_sell == "LIMIT":
-                    def_tp = round(h_info["avg_buy"] * 1.015, 6) if h_info["avg_buy"] > 0 else round(lp_sell * 1.015, 6)
-                    tgt_sell = st.number_input("Limit Sell Target (1%–2% Profit Zone)", min_value=0.0, value=def_tp, format="%.6f", key="sim_sell_tp")
-                elif otype_sell == "STOP_LOSS":
-                    def_sl = round(lp_sell * 0.985, 6) if lp_sell > 0 else 0.0
-                    tgt_sell = st.number_input("Stop-Loss Trigger (below current)", min_value=0.0, value=def_sl, format="%.6f", key="sim_sell_sl")
-
-                if st.button("🔴 Place Sell Order", key="sim_sell_submit", use_container_width=True, disabled=(sell_qty <= 0)):
-                    ok, msg = place_sell_order(uname, sel_hk[0], sel_hk[1], otype_sell, sell_qty, target_price=tgt_sell)
-                    if ok:
-                        st.success(msg)
-                        st.rerun()
-                    else:
-                        st.error(msg)
-
-    with tab_hold:
-        st.markdown("#### 💼 Active Spot Holdings")
-        if holdings:
-            h_rows = []
-            for (ex_n, sym_n), hv in holdings.items():
-                cur_p = get_live_spot_price(sym_n, ex_n)
-                cur_val = hv["qty"] * cur_p if cur_p > 0 else hv["cost_usdt"]
-                unr_pnl = cur_val - hv["cost_usdt"]
-                h_rows.append({
-                    "Exchange": ex_n, "Coin": sym_n, "Total Qty": round(hv["qty"], 6),
-                    "Available Qty": round(hv["avail_qty"], 6), "Avg Buy ($)": round(hv["avg_buy"], 6),
-                    "Live Price ($)": round(cur_p, 6), "Value ($)": round(cur_val, 2), "Unrealized PnL ($)": f"{unr_pnl:+.2f}",
-                })
-            st.dataframe(pd.DataFrame(h_rows), use_container_width=True, hide_index=True)
-        else:
-            st.info("No active spot holdings.")
-
-        st.markdown("#### 📜 Open & Completed Practice Orders")
-        if not u_orders.empty:
-            open_ords = u_orders[u_orders["status"].astype(str).str.upper() == "OPEN"]
-            if not open_ords.empty:
-                st.markdown("**⏳ Open Limit / Stop-Loss Orders:**")
-                for _, orow in open_ords.iterrows():
-                    oc1, oc2 = st.columns([4, 1])
-                    oc1.write(f"`{orow['order_id']}` | **{orow['side']} {orow['order_type']}** {orow['qty']} {orow['symbol']} ({orow['exchange']}) @ `${orow['limit_price']}`")
-                    if oc2.button("❌ Cancel", key=f"can_{orow['order_id']}"):
-                        ok, msg = cancel_sim_order(uname, orow["order_id"])
-                        (st.success if ok else st.warning)(msg)
-                        st.rerun()
-            st.dataframe(u_orders.iloc[::-1], use_container_width=True, hide_index=True)
-        else:
-            st.info("No practice orders placed yet.")
-
-    with tab_audit:
-        st.markdown("#### 📊 Personal Signal Tracker & Performance Audit")
-        if u_orders.empty:
-            st.info("Place and close practice trades on the Spot Desk to generate your performance audit.")
-        else:
-            filled_sells = u_orders[(u_orders["side"].astype(str).str.upper() == "SELL") & (u_orders["status"].astype(str).str.upper() == "FILLED")]
-            total_fees = pd.to_numeric(u_orders["fee_usdt"], errors="coerce").fillna(0.0).sum()
-            wins, losses, net_realized = 0, 0, 0.0
-            for note_s in filled_sells["note"].astype(str):
-                if "PnL:" in note_s:
-                    try:
-                        val_p = float(note_s.split("PnL:")[1].replace("$", "").strip())
-                        net_realized += val_p
-                        if val_p > 0:
-                            wins += 1
-                        elif val_p < 0:
-                            losses += 1
-                    except Exception:
-                        pass
-            tot_closed = wins + losses
-            win_rate = (wins / tot_closed * 100.0) if tot_closed > 0 else 0.0
-
-            a1, a2, a3, a4 = st.columns(4)
-            a1.metric("Closed Sell Trades", f"{tot_closed}", f"Wins: {wins} · Losses: {losses}")
-            a2.metric("Resolved Win Rate", f"{win_rate:.1f}%")
-            a3.metric("Net Realized PnL", f"${net_realized:+.2f}")
-            a4.metric("Total Practice Fees", f"${total_fees:.2f}")
-            st.dataframe(u_orders.iloc[::-1], use_container_width=True, hide_index=True)
-
-    with tab_lessons:
-        st.markdown("#### 🎓 Academy Curriculum & Shariah Spot Principles")
-        with st.expander("📘 Lesson 1: Shariah-Compliant Spot vs. Leveraged Futures", expanded=True):
-            st.write("In Spot trading, you acquire direct ownership of the underlying digital asset without debt, interest, or leveraged derivatives. This academy exclusively teaches 100% Spot execution.")
-        with st.expander("📗 Lesson 2: Reading Candlesticks & Breakout Readiness", expanded=True):
-            st.write("Green candles closing above the short-term moving average and clearing previous candle highs signal constructive momentum. Red candles below the moving average warn you to wait patiently rather than forcing an entry.")
-        with st.expander("📙 Lesson 3: Securing 1%–2% Disciplined Profits & Break-Even", expanded=True):
-            st.write("Professional spot learners do not chase 20% overnight pumps. Securing a consistent 1% to 2% net profit via Limit Sell orders—and moving Stop-Loss to Break-Even once price approaches Target 1—compounds capital safely over time.")
-        st.divider()
-        st.markdown(f"**🪙 Permitted Halal Spot Assets in Your Plan ({len(allowed_coins)}):**")
-        st.write(", ".join(allowed_coins))
-
-    with tab_plans:
-        st.markdown("#### 💎 Educational Academy Plans & Enrollment")
-        st.caption("Choose the learning tier that fits your pace — all plans are strictly educational practice environments.")
-        p_rows = [
-            {"Plan": pv["label"], "Fee / Duration": pv["price_label"], "Practice Wallet": f"${pv['virtual_capital']:,.0f}",
-             "Exchanges": ", ".join(pv["exchanges"]), "Order Types": ", ".join(pv["order_types"]), "Highlights": pv["description"]}
-            for pv in PLANS_CONFIG.values()
-        ]
-        st.dataframe(pd.DataFrame(p_rows), use_container_width=True, hide_index=True)
-        st.info("💳 **Enrollment & Upgrades:** Contact official Academy Support with your username and chosen plan tier to activate or upgrade your account.")
-
-    with tab_set:
-        st.markdown("#### ⚙️ Learner Preferences & Account Settings")
-        sc1, sc2 = st.columns(2)
-        with sc1:
-            st.markdown("**🎛️ Practice Desk Defaults**")
-            new_def_amt = st.number_input("Default Order Size (USDT)", min_value=5.0, max_value=float(rules["virtual_capital"]), value=float(st.session_state["sim_default_amt"]), step=5.0, key="set_def_amt")
-            new_def_tf = st.selectbox("Default Chart Timeframe", ["15m", "1h", "4h"], index=["15m", "1h", "4h"].index(st.session_state["sim_chart_tf"]), key="set_def_tf")
-            if st.button("💾 Save Desk Preferences", key="save_desk_prefs"):
-                st.session_state["sim_default_amt"] = new_def_amt
-                st.session_state["sim_chart_tf"] = new_def_tf
-                st.success("Preferences saved for this session.")
-
-            if rules.get("can_reset_wallet"):
-                st.divider()
-                st.markdown("**🔄 Reset Practice Wallet**")
-                st.caption(f"Restore your practice balance back to ${rules['virtual_capital']:,.0f} USDT.")
                 if st.button(f"Reset Wallet to ${rules['virtual_capital']:,.0f}", key="set_reset_wal_btn"):
                     ok_r, msg_r = update_customer_plan_or_status(uname, reset_wallet=True)
                     (st.success if ok_r else st.error)(msg_r)
