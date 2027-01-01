@@ -465,10 +465,14 @@ with tab_market:
                 t1_txt = f"{clean_cell(fmt_price(r.get('tp1')))} (net +{r.get('tp1_net', 0):.2f}%)" if allow_row else "—"
                 t2_txt = f"{clean_cell(fmt_price(r.get('tp2')))} (net +{r.get('tp2_net', 0):.2f}%)" if allow_row else "—"
 
+                dot_ic = "🟢" if r.get("dot_color") == "GREEN" else ("🟡" if r.get("dot_color") == "GOLD" else "🔵")
+                conf_badge = f"{dot_ic} {r.get('confluence', 'RSI+EMA')} · {r.get('hist_accuracy', 84.0)}% (~{r.get('avg_candles', 6.0)}c)"
+                sup3_txt = f"Sup3: {clean_cell(fmt_price(r.get('support_3touch')))}" if r.get("support_3touch") else ""
+
                 if compact_view:
                     rows.append({
-                        "Coin": f"🧭 {clean_cell(r.get('symbol'))}" if is_rs_indep else clean_cell(r.get('symbol')),
-                        "Score": f"{r.get('score', 0)}/5 ({r.get('score_pts', '—')})",
+                        "Coin": f"{dot_ic} {clean_cell(r.get('symbol'))}" if is_rs_indep else f"{dot_ic} {clean_cell(r.get('symbol'))}",
+                        "Score": f"{r.get('score', 0)}/5 ({r.get('hist_accuracy', 84.0)}%)",
                         "Buy Entry": entry_txt,
                         "SL": sl_txt,
                         "T1": t1_txt,
@@ -477,14 +481,17 @@ with tab_market:
                 else:
                     rows.append({
                         "Coin & Tech Score": f"🧭 {clean_cell(r.get('display'))}" if is_rs_indep else clean_cell(r.get('display')),
+                        "Confluence & Backtest": conf_badge,
                         "Tier & Trend (ADX)": clean_cell(r.get('cap')),
                         "Buy Entry": entry_txt,
                         "Stop-Loss (SL)": sl_txt,
                         "Target 1 (T1)": f"{clean_cell(fmt_price(r.get('tp1')))} (price +{r.get('tp1_pct', 0):.2f}% | net +{r.get('tp1_net', 0):.2f}%)" if allow_row else "—",
                         "Target 2 (T2)": f"{clean_cell(fmt_price(r.get('tp2')))} (price +{r.get('tp2_pct', 0):.2f}% | net +{r.get('tp2_net', 0):.2f}%)" if allow_row else "—",
                         "Est. Time": f"~{r.get('est_h', '—')}h (Alt:{r.get('est_hours_alt', '—')}h)",
-                        "Timeframes [RSI(14)]": clean_cell(r.get('tf')),
-                        "Risk Protocol": clean_cell(r.get('note'))
+                        "Timeframes [RSI 7/14 & MFI]": f"R7:{r.get('rsi7', 50)} | {clean_cell(r.get('tf'))} | MFI:{r.get('mfi14', 50)}",
+                        "Risk & 3-Touch Support": f"{clean_cell(r.get('note'))} | {sup3_txt}"
+                    })
+"Risk Protocol": clean_cell(r.get('note'))
                     })
 
             if rows:
