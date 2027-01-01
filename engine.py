@@ -2,6 +2,7 @@ import time
 import requests
 import pandas as pd
 import numpy as np
+from quant_confluence import analyze_confluence_metrics
 from cache_shim import cache_data
 
 MODEL_VERSION = "v3-20261219"
