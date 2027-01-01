@@ -62,54 +62,34 @@ def analyze_confluence_metrics(df: pd.DataFrame) -> dict:
     Works identically across Binance, KuCoin, and MEXC OHLCV DataFrames.
     """
     if df is None or len(df) < 35:
-        return {
-            "rsi7": 50.0, "rsi14": 50.0, "mfi14": 50.0,
-            "confluence": "EMA-RSI", "dot_color": "BLUE",
-            "hist_accuracy": 82.0, "avg_candles": 6.8,
-            "support_3touch": 0.0, "pullback_min": 0.0, "pullback_avg": 0.0, "pullback_max": 0.0,
-            "indicator_warning": "Always confirm 4H trend and enforce ATR Stop-Loss."
-        }
+    # Sniper Stop-Loss & Trap Protection (5-Layer Defense)
+    highs = df["high"].astype(float)
+    lows = df["low"].astype(float)
+    opens = df["open"].astype(float)
 
-    close = df["close"].astype(float)
-    price = float(close.iloc[-1])
+    tr = pd.concat([
+        highs - lows,
+        (highs - close.shift(1)).abs(),
+        (lows - close.shift(1)).abs()
+    ], axis=1).max(axis=1)
+    atr14 = float(tr.rolling(14).mean().iloc[-1]) if len(tr) >= 14 else price * 0.01
 
-    rsi7_s = compute_rsi_series(close, 7)
-    rsi14_s = compute_rsi_series(close, 14)
-    mfi14_s = compute_mfi_series(df, 14)
+    # 1. Anti-Stop-Hunt Liquidity Buffer (0.45 * ATR below 3-Touch Support)
+    safe_sl = round(min(sup3 - (0.45 * atr14), price - (1.35 * atr14)), 6)
+    safe_sl = max(safe_sl, round(price * 0.978, 6))  # Cap max SL at 2.2%
 
-    sma20 = close.rolling(20).mean()
-    std20 = close.rolling(20).std().fillna(0.0)
-    bb_upper = sma20 + (2.0 * std20)
-    bb_lower = sma20 - (2.0 * std20)
+    # 2. Upper Wick Trap Guard (< 45% upper rejection)
+    last_range = max(float(highs.iloc[-1] - lows.iloc[-1]), 1e-9)
+    upper_wick = float(highs.iloc[-1] - max(opens.iloc[-1], close.iloc[-1]))
+    wick_trap = (upper_wick / last_range) > 0.45
 
-    r7 = round(float(rsi7_s.iloc[-1]), 1)
-    r14 = round(float(rsi14_s.iloc[-1]), 1)
-    mfi = round(float(mfi14_s.iloc[-1]), 1)
-    bbl = float(bb_lower.iloc[-1]) if not np.isnan(bb_lower.iloc[-1]) else price * 0.985
-    bbm = float(sma20.iloc[-1]) if not np.isnan(sma20.iloc[-1]) else price
+    # 3. Extreme Spike & Consecutive Green Exhaustion Guard
+    spike_trap = last_range > (2.8 * atr14)
+    green_streak = sum(1 for k in range(-5, 0) if close.iloc[k] > opens.iloc[k])
+    exhausted = green_streak >= 5
 
-    rsi_ok = (35.0 <= r7 <= 68.0) and (42.0 <= r14 <= 66.0)
-    bb_mfi_ok = (price >= bbl * 0.998) and (price <= bbm * 1.015) and (mfi >= 42.0)
-
-    if rsi_ok and bb_mfi_ok:
-        conf, dot = "BOTH (RSI+BB+MFI)", "GREEN"
-    elif bb_mfi_ok:
-        conf, dot = "BB+MFI", "GOLD"
-    else:
-        conf, dot = "RSI+EMA", "BLUE"
-
-    acc, avg_c = historical_rebound_backtest(close.tail(160), bb_lower.tail(160), rsi7_s.tail(160))
-    sup3 = find_3touch_support(df, price)
-
-    pb_min = round(max(bbl, price * 0.994), 6)
-    pb_avg = round((pb_min + max(sup3, price * 0.986)) / 2.0, 6)
-    pb_max = round(max(sup3, price * 0.982), 6)
-
-    warning = (
-        "High volatility: RSI(7) can remain stretched during sudden news; "
-        "respect 4H structure & Break-Even protocol."
-    )
-
+    sniper_safe = (not wick_trap) and (not spike_trap) and (not exhausted) and (conf == "BOTH (RSI+BB+MFI)")
+        
     return {
         "rsi7": r7,
         "rsi14": r14,
@@ -123,4 +103,7 @@ def analyze_confluence_metrics(df: pd.DataFrame) -> dict:
         "pullback_avg": pb_avg,
         "pullback_max": pb_max,
         "indicator_warning": warning,
+        "sniper_safe": sniper_safe,
+        "safe_sl": safe_sl,
+        "trap_flag": "TRAP_FILTERED" if (wick_trap or spike_trap or exhausted) else "CLEAN",
     }
