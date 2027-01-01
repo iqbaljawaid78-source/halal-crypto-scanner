@@ -491,9 +491,6 @@ with tab_market:
                         "Timeframes [RSI 7/14 & MFI]": f"R7:{r.get('rsi7', 50)} | {clean_cell(r.get('tf'))} | MFI:{r.get('mfi14', 50)}",
                         "Risk & 3-Touch Support": f"{clean_cell(r.get('note'))} | {sup3_txt}"
                     })
-"Risk Protocol": clean_cell(r.get('note'))
-                    })
-
             if rows:
                 st.dataframe(pd.DataFrame(rows).fillna("—"), use_container_width=True, hide_index=True)
 
